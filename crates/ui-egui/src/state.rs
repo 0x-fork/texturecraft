@@ -125,6 +125,13 @@ pub struct Windows {
     pub generator_preview: Option<u64>,
 }
 
+impl Windows {
+    /// Both the settings dialog and the standalone editor own the keyboard between recordings.
+    pub(crate) fn editing_shortcuts(&self) -> bool {
+        self.settings || self.shortcuts
+    }
+}
+
 /// An action that replaces or ends the project, held while the project has unsaved changes.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Unsaved {

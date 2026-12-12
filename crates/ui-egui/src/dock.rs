@@ -132,7 +132,9 @@ pub(crate) fn select_all_request() -> egui::Id {
 /// A user-assigned key selects only the shown rows in the panel under the pointer.
 fn select_all_layers(app: &mut TextureCraftApp, ui: &Ui) {
     let ctx = ui.ctx();
-    if ui.ui_contains_pointer() && ctx.data_mut(|data| data.remove_temp::<u64>(select_all_request())) == Some(ctx.cumulative_pass_nr()) {
+    if ui.ui_contains_pointer()
+        && ctx.data_mut(|data| data.remove_temp::<u64>(select_all_request())) == Some(ctx.cumulative_pass_nr_for(egui::ViewportId::ROOT))
+    {
         app.run("layer.select", json!({"all": true}));
     }
 }

@@ -110,8 +110,9 @@ impl TextureCraftApp {
     /// TextureCraft's own egui modals shows in the root window, the runtime blocks the panels floated into windows of
     /// their own.
     pub(crate) fn frame_input(&mut self, ctx: &egui::Context, output: FrameOutput, scale: f32) -> FrameInput {
+        let editing = self.ui.windows.editing_shortcuts();
         for (viewport, toggle) in &output.chrome_toggles {
-            if *viewport == ViewportId::ROOT && *toggle == ChromeToggle::Panels {
+            if !editing && *viewport == ViewportId::ROOT && *toggle == ChromeToggle::Panels {
                 self.ui.hide_ui = !self.ui.hide_ui;
             }
         }
@@ -128,7 +129,7 @@ impl TextureCraftApp {
         }
 
         // Hide UI on another key leaves Tab to focus traversal and the shortcuts
-        root.tab_toggles_chrome = crate::keymap::shortcut_of(&self.ui.keymap, "ui.hideUi") == Some("Tab");
+        root.tab_toggles_chrome = !editing && crate::keymap::shortcut_of(&self.ui.keymap, "ui.hideUi") == Some("Tab");
         let app_modal = crate::docking::input_blocked(self, ctx).then_some(ViewportId::ROOT);
         FrameInput::new(root).commands(CommandInput::new().overrides(command_overrides())).host(Arc::clone(&self.framework_host)).app_modal(app_modal)
     }

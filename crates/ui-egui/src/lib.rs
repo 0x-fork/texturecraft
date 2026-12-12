@@ -1444,6 +1444,7 @@ impl eframe::App for TextureCraftApp {
             return;
         }
 
+        self.bindings.route_buttons(ctx, raw_input, self.ui.windows.editing_shortcuts());
         self.poll_paint_release(ctx);
         self.paint_release.order_input(raw_input, ctx, self.session.project_id);
         self.before_input(ctx);

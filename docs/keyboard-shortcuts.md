@@ -1,10 +1,28 @@
 # Keyboard shortcuts
 
 **Edit → Settings → Shortcuts** shows the bindings for the current platform.
-Select the pencil to record a replacement. Escape cancels recording and Delete
-clears the binding. **Help → Shortcuts list** opens the same page.
-Keys with conflicts are marked before you save. Replacing or clearing an action replaces all its defaults.
-Fixed gestures and unavailable tools have separate read-only entries.
+Select **+** to add another shortcut to an action. Select the pencil beside one
+shortcut to edit it. Press the new combination, Escape to cancel or Backspace or
+Delete to remove just that shortcut. The reset arrow restores all defaults for the
+action. **Help → Shortcuts list** opens the same settings page.
+
+Conflicting keyboard shortcuts are marked before you save. While Settings or the
+standalone shortcut editor is open, application shortcuts are suspended. Tab moves
+focus. OK saves edits and Cancel discards them.
+
+**Mouse shortcuts** uses LMB, RMB and MMB for the left, right and middle mouse buttons.
+Hold the keys you want, then press the button. A combination can have up to three
+inputs, including modifiers and the button. For example, record Shift+S+LMB by holding
+Shift and S and pressing the left button. To use it, hold the same combination while
+moving the pointer. You can also record a mouse button on a command, such as Shift+LMB.
+The button takes over that combination in the viewport. Other alternatives stay intact.
+Menus and controls outside the viewport keep their normal buttons.
+
+**Modifiers shortcuts** changes which keys you hold for the stencil, clone source,
+bypassing a stencil, resuming a stroke and picking a layer. Default stencil actions
+follow the **Transform stencil** key. Assigning a custom button combination to one
+action makes it independent. **Reference** lists wheel controls. Unavailable tools
+have a disabled pencil beside related actions.
 
 ## Default coverage
 
@@ -39,14 +57,15 @@ on Mac. Use Fn if the keyboard sends media keys instead of function keys.
 
 - Paint with the left button. Shift draws a line and physical Ctrl+Shift constrains
   its direction. Alt+left orbits. Use Alt+Shift+left for snapped rotation
-  on Windows and Linux or Command+Shift+left in the Mac 3D view.
+  on Windows and Linux or Command+Shift+left on Mac.
 - Pan with Mod+Alt+left. Middle drag zooms on Mac. On Windows and Linux,
   Alt+middle pans and Alt+right zooms. The wheel zooms on all platforms.
   Shift+right rotates the environment. Mod+Alt+right picks a texture set under the
-  cursor. Ctrl+middle click sets focus distance. Right click opens tool properties.
+  cursor. Ctrl+middle click sets focus distance on Windows and Linux. On Mac
+  the focus shortcut starts unassigned. Right click opens tool properties.
 - Drag Mod+right for size and hardness, Mod+left for flow and angle. V+click picks
   a clone source. With a stencil active, hold S and drag left to rotate, Shift+S to
-  snap rotation, middle to move, or right to scale.
+  snap rotation or right to scale. On Windows and Linux, S+middle moves the stencil.
 - Hold A as you start a stroke to continue from the last endpoint. Hold N when
   starting a brush stroke to bypass its stencil for that stroke. Projection still
   requires its source image.

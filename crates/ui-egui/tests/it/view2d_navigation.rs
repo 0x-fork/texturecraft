@@ -352,3 +352,27 @@ fn on_mac_middle_drag_zooms_instead_of_panning() {
     assert_ne!(ui.uv_zoom, 1.0);
     assert_eq!((ui.uv_pan, painted(&harness)), ([0.0, 0.0], before));
 }
+
+#[test]
+fn a_rebound_rotation_does_not_paint_or_change_the_brush() {
+    let (mut harness, view) = app();
+    harness.state_mut().ui.keymap.insert("mouse.rotate".into(), "Alt+Shift+MMB".into());
+    let before = painted(&harness);
+    let brush = harness.state().session.tool.brush.clone();
+
+    drag(&mut harness, PointerButton::Middle, Modifiers::ALT | Modifiers::SHIFT, start(view), vec2(80.0, 0.0));
+
+    assert_ne!(harness.state().ui.uv_rotation, 0.0);
+    assert_eq!(painted(&harness), before);
+    assert_eq!(harness.state().session.tool.brush, brush);
+}
+
+#[test]
+fn swapping_tool_and_menu_buttons_moves_the_tool_in_the_view() {
+    let (mut harness, view) = app();
+    let before = painted(&harness);
+    harness.state_mut().ui.keymap.insert("mouse.tool".into(), "RMB".into());
+    harness.run_steps(2);
+    drag(&mut harness, PointerButton::Secondary, Modifiers::NONE, start(view), vec2(35.0, 16.0));
+    assert_ne!(painted(&harness), before);
+}

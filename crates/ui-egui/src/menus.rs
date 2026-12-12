@@ -269,11 +269,11 @@ pub fn invoke(app: &mut TextureCraftApp, ctx: &egui::Context, id: &str) {
             app.run("display.set", serde_json::json!({"projectionGizmos": show}));
         }
         "ui.selectAllLayers" => {
-            let pass = ctx.cumulative_pass_nr();
+            let pass = ctx.cumulative_pass_nr_for(egui::ViewportId::ROOT);
             ctx.data_mut(|data| data.insert_temp(crate::dock::select_all_request(), pass));
         }
         // The viewport reads the resolved key for the duration of the hold.
-        "ui.pickLayer" => {}
+        "ui.pickLayer" | "ui.hold.stencil" | "ui.hold.clone" | "ui.hold.ignoreStencil" | "ui.hold.resume" => {}
         key if key.starts_with("ui.manipulator.") => app.ui.warp_toolbar.shortcut(key),
         "ui.toggleSymmetry" => crate::symmetry::toggle_brush(app),
         "ui.toggleLazy" => {
@@ -432,8 +432,8 @@ fn menu_item(app: &mut TextureCraftApp, ctx: &egui::Context, ui: &mut egui::Ui, 
     let on = enabled(app, item.id);
     let checked = checked(app, item.id);
     let mut b = egui::Button::new((menu_mark(ui, checked), item_label(app, item)));
-    if let Some(sc) = crate::keymap::shortcut_of(&app.ui.keymap, item.id) {
-        b = b.shortcut_text(crate::keymap::shown(sc).as_ref());
+    if let Some(sc) = app.bindings.menu_shortcut(item.id) {
+        b = b.shortcut_text(sc);
     }
     if let Some(c) = checked {
         // Keep the accessible checked state; the checkmark supplies the visual state
@@ -459,7 +459,7 @@ fn menu_item(app: &mut TextureCraftApp, ctx: &egui::Context, ui: &mut egui::Ui, 
 #[cfg(not(target_arch = "wasm32"))]
 pub fn forwarded_shortcuts(app: &mut TextureCraftApp, ctx: &egui::Context, mut events: Vec<egui::Event>, held: Modifiers) {
     // Keys blocked now must not run later, once the modal or key capture has closed
-    if events.is_empty() || crate::keymap::capturing(ctx) || crate::updates_ui::blocks_input(app) {
+    if events.is_empty() || app.ui.windows.editing_shortcuts() || crate::keymap::capturing(ctx) || crate::updates_ui::blocks_input(app) {
         return;
     }
 
@@ -472,7 +472,7 @@ pub fn forwarded_shortcuts(app: &mut TextureCraftApp, ctx: &egui::Context, mut e
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) fn dispatch_forwarded_shortcuts(app: &mut TextureCraftApp, ctx: &egui::Context, events: Vec<egui::Event>, held: Modifiers) {
-    if crate::keymap::capturing(ctx) || crate::updates_ui::blocks_input(app) {
+    if app.ui.windows.editing_shortcuts() || crate::keymap::capturing(ctx) || crate::updates_ui::blocks_input(app) {
         return;
     }
 
@@ -520,7 +520,7 @@ fn effect_command<'a>(app: &TextureCraftApp, id: &'a str) -> &'a str {
 
 /// Runs the commands bound to the keys pressed this frame, with no widget but the viewport focused, outside key capture
 pub fn shortcuts(app: &mut TextureCraftApp, ctx: &egui::Context) {
-    if crate::keymap::capturing(ctx) || crate::framework::widget_has_keyboard(ctx) {
+    if app.ui.windows.editing_shortcuts() || crate::keymap::capturing(ctx) || crate::framework::widget_has_keyboard(ctx) {
         return;
     }
 
