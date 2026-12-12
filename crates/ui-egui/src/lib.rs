@@ -1444,11 +1444,12 @@ impl eframe::App for TextureCraftApp {
             return;
         }
 
-        self.bindings.route_buttons(ctx, raw_input, self.ui.windows.editing_shortcuts());
         self.poll_paint_release(ctx);
         self.paint_release.order_input(raw_input, ctx, self.session.project_id);
         self.before_input(ctx);
         pointer_lock::rewrite(ctx, raw_input);
+        // Queue mouse commands against the moves actually delivered, after replay and pointer lock
+        self.bindings.route_buttons(ctx, raw_input, self.ui.windows.editing_shortcuts());
     }
 
     /// The browser never tells eframe the page is closing, so save often there.

@@ -920,7 +920,7 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
         && !clone_held
         && app.ui.mode == crate::state::Mode::Painting
         && !app.ui.windows.editing_shortcuts()
-        && (app.bindings.stencil_action().is_some() || ui.input(|input| app.bindings.holding(Hold::Stencil, input)))
+        && (app.bindings.stencil_action(modifiers.shift).is_some() || ui.input(|input| app.bindings.holding(Hold::Stencil, input)))
         && !crate::framework::widget_has_keyboard(ui.ctx());
     let reserved = pick_held || clone_held || stencil_held;
     let navigating_left = !reserved && (rotating || pan_left);
@@ -1011,7 +1011,7 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
         }
     }
 
-    let stencil_action = app.bindings.stencil_action().filter(|_| stencil_held && response.dragged());
+    let stencil_action = app.bindings.stencil_action(modifiers.shift).filter(|_| stencil_held && response.dragged());
     let raw_id = ui.scope_id().with("stencil_snap_raw");
     if stencil_action != Some(Mouse::StencilSnap) {
         ui.data_mut(|data| data.remove::<f32>(raw_id));

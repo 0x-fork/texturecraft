@@ -1082,7 +1082,6 @@ fn effect_row(
             app.ui.rename = Some((effect_id.0, effect.name.clone()));
             ui.close();
         }
-        let keymap = app.ui.keymap.clone();
 
         // The row is selected before the paste runs, so a copied effect is all it needs
         let paste = texturecraft_engine::effect_clipboard::clipboard_effect(&app.session).is_some();
@@ -1096,8 +1095,8 @@ fn effect_row(
             (tr("Remove effect"), "effect.remove", None, true),
         ] {
             let mut button = egui::Button::new(label);
-            if let Some(shortcut) = keys.and_then(|key| crate::keymap::shortcut_of(&keymap, key)) {
-                button = button.shortcut_text(crate::keymap::shown(shortcut).as_ref());
+            if let Some(shortcut) = keys.and_then(|key| app.bindings.hint(key)) {
+                button = button.shortcut_text(shortcut.as_ref());
             }
             if ui.add_enabled(enabled, button).clicked() {
                 // Select the row so it anchors a paste and its duplicate takes focus
@@ -1336,14 +1335,13 @@ fn layer_context_menu(app: &mut TextureCraftApp, ui: &mut Ui, layer: &Layer, con
     let tokens = Tokens::get(ui.ctx());
     ui.set_min_width(CONTEXT_MENU_MIN_WIDTH);
     let layer_id = layer.id.0;
-    let keymap = app.ui.keymap.clone();
 
     // A thumbnail menu always acts on its own layer
     let several = if content_thumbnail { None } else { selection_with(app, layer.id) };
     let run = |app: &mut TextureCraftApp, ui: &mut Ui, label: &str, id: &str, params: Value, enabled: bool| {
         let mut button = egui::Button::new(label);
-        if let Some(shortcut) = crate::keymap::shortcut_of(&keymap, id) {
-            button = button.shortcut_text(crate::keymap::shown(shortcut).as_ref());
+        if let Some(shortcut) = app.bindings.hint(id) {
+            button = button.shortcut_text(shortcut.as_ref());
         }
         if ui.add_enabled(enabled, button).clicked() {
             let batch = matches!(id, "layer.remove" | "layer.duplicate" | "layer.group");
@@ -1456,8 +1454,8 @@ fn mask_management_menu(app: &mut TextureCraftApp, ui: &mut Ui, layer: &Layer, m
         (tr("Remove mask"), "mask.remove"),
     ] {
         let mut button = egui::Button::new(label).selected(command == "mask.toggle" && mask_on);
-        if let Some(shortcut) = crate::keymap::shortcut_of(&app.ui.keymap, command) {
-            button = button.shortcut_text(crate::keymap::shown(shortcut).as_ref());
+        if let Some(shortcut) = app.bindings.hint(command) {
+            button = button.shortcut_text(shortcut.as_ref());
         }
         if ui.add_enabled(has_mask, button).clicked() {
             app.run("layer.select", json!({"layer": layer_id, "target": target}));
@@ -1480,8 +1478,8 @@ fn mask_management_menu(app: &mut TextureCraftApp, ui: &mut Ui, layer: &Layer, m
     let can_paste = app.session.mask_clipboard.is_some();
     for (label, command, enabled) in [(tr("Copy mask"), "mask.copy", has_mask), (tr("Paste mask"), "mask.paste", can_paste)] {
         let mut button = egui::Button::new(label);
-        if let Some(shortcut) = crate::keymap::shortcut_of(&app.ui.keymap, command) {
-            button = button.shortcut_text(crate::keymap::shown(shortcut).as_ref());
+        if let Some(shortcut) = app.bindings.hint(command) {
+            button = button.shortcut_text(shortcut.as_ref());
         }
         if ui.add_enabled(enabled, button).clicked() {
             app.run("layer.select", json!({"layer": layer_id, "target": target}));

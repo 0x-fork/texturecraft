@@ -79,7 +79,7 @@ impl Mouse {
         matches!(self, StencilRotate | StencilSnap | StencilMove | StencilScale)
     }
 
-    fn bindings(self, keys: &Keymap, platform: Platform, holds: &[craft_keymap::Chord]) -> Vec<Button> {
+    pub(super) fn bindings(self, keys: &Keymap, platform: Platform, holds: &[craft_keymap::Chord]) -> Vec<Button> {
         let (id, _, button, mods) = self.spec(platform);
         if let Some(text) = keys.get(id) {
             return text.lines().filter_map(|line| Button::parse(line, platform)).collect();

@@ -717,6 +717,11 @@ fn keyboard_and_mouse_alternatives_can_be_edited_separately() {
     let draft = draft_keymap(&h);
     assert_eq!(draft["file.save"].lines().collect::<Vec<_>>(), ["Ctrl+S", "Shift+LMB"]);
     assert!(draft["mouse.line"].is_empty(), "the new action owns this shortcut");
+    click(&mut h, "Reset shortcut for Paint a straight line");
+    assert_eq!(draft_keymap(&h)["file.save"], "Ctrl+S");
+    assert!(!draft_keymap(&h).contains_key("mouse.line"));
+    click(&mut h, "Add shortcut for Save project");
+    button(&mut h, Modifiers::SHIFT);
     click(&mut h, "Edit shortcut 2 for Save project");
     press_key(&mut h, Key::Delete);
     assert_eq!(draft_keymap(&h)["file.save"], "Ctrl+S");
@@ -730,6 +735,7 @@ fn the_mouse_recorder_waits_for_a_button_and_rejects_a_fourth_input() {
     open_settings(&mut h);
     click(&mut h, "Shortcuts");
     click(&mut h, "Edit the shortcut of Snap stencil rotation");
+    press_key(&mut h, Key::ShiftLeft);
     press_key(&mut h, Key::K);
     let pos = h.get_by_label("OK").rect().center();
     for modifiers in [Modifiers::ALT | Modifiers::SHIFT, Modifiers::SHIFT] {

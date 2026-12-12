@@ -216,7 +216,11 @@ fn shortcut_for<'a>(keymap: &'a Keymap, b: &Binding, platform: Platform) -> Opti
 
 /// The shortcut of item `id` (for menu labels and tooltips).
 pub fn shortcut_of<'a>(keymap: &'a Keymap, id: &str) -> Option<&'a str> {
-    bindings().iter().find(|b| b.id == id).and_then(|b| shortcut(keymap, b))
+    shortcut_of_for(keymap, id, Platform::current())
+}
+
+pub(crate) fn shortcut_of_for<'a>(keymap: &'a Keymap, id: &str, platform: Platform) -> Option<&'a str> {
+    bindings().iter().find(|b| b.id == id).and_then(|b| shortcut_for(keymap, b, platform))
 }
 
 /// "Label (Shortcut)" for an icon button's tooltip.
@@ -414,20 +418,28 @@ impl Bindings {
     pub(crate) fn mouse(&self, action: Mouse, held: egui::Modifiers) -> bool {
         let platform = self.map.platform();
         let mods = Mods::from_egui(&held, platform);
-        if let Some(active) = self.routing.active {
-            // Pressing Alt during a normal tool drag hands the primary button to the camera
-            if active == Mouse::Tool && !mods.is_none() {
-                return self.mouse[action as usize]
-                    .iter()
-                    .any(|chord| chord.key.is_none() && chord.mods == mods && chord.button == egui::PointerButton::Primary);
+        if let Some((active, mut chord)) = self.routing.active {
+            // Only a plain tool drag can hand off to the camera when a modifier is pressed
+            if active == Mouse::Tool && chord.key.is_none() && chord.mods.is_none() && !mods.is_none() {
+                chord.mods = mods;
+                return self.mouse[action as usize].contains(&chord);
             }
             return active == action;
         }
         self.mouse[action as usize].iter().any(|button| button.key.is_none() && button.mods == mods && button.button == action.spec(platform).2)
     }
 
-    pub(crate) fn stencil_action(&self) -> Option<Mouse> {
-        self.routing.active.filter(|action| action.stencil())
+    pub(crate) fn stencil_action(&self, shift: bool) -> Option<Mouse> {
+        let (active, mut chord) = self.routing.active?;
+        if matches!(active, Mouse::StencilRotate | Mouse::StencilSnap) && shift != chord.mods.shift {
+            chord.mods.shift = shift;
+            let other = if active == Mouse::StencilSnap { Mouse::StencilRotate } else { Mouse::StencilSnap };
+            if self.mouse[other as usize].contains(&chord) {
+                return Some(other);
+            }
+        }
+
+        active.stencil().then_some(active)
     }
 
     pub(crate) fn holding(&self, hold: Hold, input: &egui::InputState) -> bool {
@@ -443,12 +455,9 @@ impl Bindings {
     /// The ids of the commands this frame's key presses run, in press order. The presses are
     /// removed from the input.
     pub(crate) fn dispatch(&mut self, input: &mut egui::InputState) -> Vec<String> {
-        self.dispatcher
-            .dispatch_filtered(input, &self.map, |_| true)
-            .into_iter()
-            .map(|hit| hit.command.id)
-            .chain(self.routing.command.take().map(str::to_owned))
-            .collect()
+        let commands = self.dispatcher.dispatch_filtered(input, &self.map, &self.routing.commands, |_| true);
+        self.routing.commands.clear();
+        commands
     }
 
     /// The id of the command a key press outside the main window runs. The press is matched as
@@ -461,6 +470,18 @@ impl Bindings {
 
     pub(crate) fn menu_shortcut(&self, id: &str) -> Option<String> {
         self.map.shown_chord(&CommandRef::new(id)).map(|chord| chord.display(self.map.platform()))
+    }
+
+    pub(crate) fn hint(&self, id: &str) -> Option<Cow<'_, str>> {
+        let platform = self.map.platform();
+        shortcut_of_for(&self.stored, id, platform).map(|key| display_for(key, platform))
+    }
+
+    pub(crate) fn tip(&self, label: &str, id: &str) -> String {
+        match self.hint(id) {
+            Some(key) => format!("{label} ({key})"),
+            None => label.to_owned(),
+        }
     }
 
     /// The shortcut a press records: the chord it runs, keeping the held Ctrl and Cmd as they are.
@@ -730,7 +751,9 @@ fn pressed(ctx: &egui::Context, bindings: &Bindings) -> Option<KeyboardShortcut>
     let platform = craft_keymap::egui::platform(ctx);
     let press = ctx.input(|i| {
         i.events.iter().find_map(|e| match e {
-            Event::Key { key, pressed: true, modifiers, .. } => Some(bindings.recorded(e, *key, *modifiers, platform)),
+            Event::Key { key, pressed: true, modifiers, .. } if craft_keymap::Key::from_egui(*key).is_some() => {
+                Some(bindings.recorded(e, *key, *modifiers, platform))
+            }
             _ => None,
         })
     });
@@ -895,7 +918,9 @@ pub fn fixed_gestures() -> Vec<(String, String)> {
 }
 
 fn gestures(keymap: &Keymap, platform: Platform) -> Vec<(String, String)> {
-    let held = |action: Hold| shortcut_of(keymap, action.binding().id).map(|key| display_for(key, platform)).unwrap_or_else(|| Cow::Borrowed(tr("Unassigned")));
+    let held = |action: Hold| {
+        shortcut_of_for(keymap, action.binding().id, platform).map(|key| display_for(key, platform)).unwrap_or_else(|| Cow::Borrowed(tr("Unassigned")))
+    };
     let clone = held(Hold::CloneSource);
     let mac = platform.is_mac();
     let mouse = |action: Mouse| action.describe(keymap, platform);
@@ -933,7 +958,7 @@ fn gestures(keymap: &Keymap, platform: Platform) -> Vec<(String, String)> {
     for action in Mouse::ALL.into_iter().filter(|action| action.stencil()) {
         rows.push((mouse(action), tr(action.spec(platform).1).into()));
     }
-    if let Some(pick) = shortcut_of(keymap, "ui.pickLayer") {
+    if let Some(pick) = shortcut_of_for(keymap, "ui.pickLayer", platform) {
         rows.push((trf("{key} + {button}", &[("key", &display_for(pick, platform)), ("button", &left)]), tr("Select the layer under the cursor").into()));
     }
     rows
@@ -1032,6 +1057,52 @@ mod tests {
     }
 
     #[test]
+    fn tool_handoff_and_stencil_snap_follow_the_initiating_chord() {
+        let mut keys = bindings_for(&Keymap::from([("mouse.tool".into(), "Alt+K+LMB\nLMB".into())]));
+        let start = |action, text| (action, button::Button::parse(text, Platform::Windows).unwrap());
+        keys.routing.active = Some(start(Mouse::Tool, "Alt+K+LMB"));
+        assert!(keys.mouse(Mouse::Tool, Modifiers::ALT));
+        assert!(!keys.mouse(Mouse::Rotate, Modifiers::ALT));
+        keys.routing.active = Some(start(Mouse::Tool, "LMB"));
+        assert!(keys.mouse(Mouse::Rotate, Modifiers::ALT));
+
+        keys.routing.active = Some(start(Mouse::StencilRotate, "S+LMB"));
+        assert_eq!(keys.stencil_action(true), Some(Mouse::StencilSnap));
+        keys.routing.active = Some(start(Mouse::StencilSnap, "Shift+S+LMB"));
+        assert_eq!(keys.stencil_action(false), Some(Mouse::StencilRotate));
+        keys.sync(&Keymap::from([("mouse.stencil.snap".into(), "K+RMB".into())]), Platform::Windows);
+        keys.routing.active = Some(start(Mouse::StencilRotate, "S+LMB"));
+        assert_eq!(keys.stencil_action(true), Some(Mouse::StencilRotate));
+    }
+
+    #[test]
+    fn repeated_mouse_commands_stay_interleaved_with_keyboard_commands() {
+        let ctx = egui::Context::default();
+        let pos = egui::pos2(30.0, 30.0);
+        let _ = ctx.run_ui(Default::default(), |ui| {
+            ui.interact(ui.max_rect(), crate::viewport::view_3d_id(), egui::Sense::click_and_drag());
+        });
+        let mut keys = bindings_for(&Keymap::from([("ui.mode.paint".into(), "Shift+K+MMB".into())]));
+        let click = |pressed| Event::PointerButton { pos, button: egui::PointerButton::Middle, pressed, modifiers: Modifiers::SHIFT };
+        let mut input = egui::RawInput::default();
+        input.events = vec![
+            Event::PointerMoved(pos),
+            press(Key::ShiftLeft, Modifiers::SHIFT),
+            press(Key::K, Modifiers::SHIFT),
+            click(true),
+            click(false),
+            click(true),
+            click(false),
+            press(Key::F10, Modifiers::NONE),
+            Event::Key { key: Key::F10, physical_key: None, pressed: false, modifiers: Modifiers::NONE, repeat: false },
+            click(true),
+            click(false),
+        ];
+        keys.route_buttons(&ctx, &mut input, false);
+        assert_eq!(dispatched(&mut keys, input.events, Modifiers::SHIFT), ["ui.mode.paint", "ui.mode.paint", "ui.mode.render", "ui.mode.paint"]);
+    }
+
+    #[test]
     fn close_follows_the_platform_until_reassigned() {
         let mut bindings = bindings_for(&Keymap::new());
         let mac = press(Key::W, Modifiers::MAC_CMD | Modifiers::COMMAND);
@@ -1040,6 +1111,7 @@ mod tests {
         assert_eq!(bindings.command_of(&windows).as_deref(), Some("file.close"));
         bindings.sync(&Keymap::new(), Platform::Mac);
         assert_eq!(bindings.command_of(&mac).as_deref(), Some("file.close"));
+        assert_eq!(bindings.hint("file.close").as_deref(), bindings.menu_shortcut("file.close").as_deref());
         assert_ne!(bindings.command_of(&press(Key::W, Modifiers::CTRL)).as_deref(), Some("file.close"));
 
         bindings.sync(&Keymap::from([("file.close".into(), "F7".into())]), Platform::Mac);
@@ -1130,6 +1202,15 @@ mod tests {
         input.modifiers = modifiers;
         input.events = events;
         bindings.dispatch(&mut input)
+    }
+
+    #[test]
+    fn held_layer_pick_matches_the_shifted_symbol_it_records() {
+        let keys = bindings_for(&Keymap::from([("ui.pickLayer".into(), "Colon".into())]));
+        let mut input = egui::InputState::default();
+        input.modifiers = Modifiers::SHIFT;
+        input.keys_down.insert(Key::Colon);
+        assert!(keys.holding(Hold::PickLayer, &input));
     }
 
     #[test]

@@ -62,7 +62,7 @@ pub(super) fn row(ui: &mut Ui, keymap: &mut Keymap, edited: &Bindings, action: A
                     if keymap.contains_key(id) {
                         let reset = trf("Reset shortcut for {item}", &[("item", &item)]);
                         if icon_button(ui, ic::ARROW_COUNTER_CLOCKWISE, &reset, false, 20.0).clicked() {
-                            keymap.remove(id);
+                            action.reset(keymap, edited);
                             *capture = None;
                         }
                     }

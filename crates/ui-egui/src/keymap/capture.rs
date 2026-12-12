@@ -18,6 +18,35 @@ pub(super) struct Capture {
     pub(super) too_many: bool,
 }
 
+impl Action {
+    /// Give the edited action only the matching buttons, preserving other alternatives
+    fn displace(self, keys: &mut Keymap, edited: &Bindings, buttons: &[Button]) {
+        let platform = edited.map.platform();
+        for action in Mouse::ALL.into_iter().map(Action::Mouse).chain(bindings().iter().map(Action::Command)) {
+            let (other, _) = action.name(platform);
+            if action == self || matches!(action, Action::Command(_)) && !keys.contains_key(other) {
+                continue;
+            }
+
+            let mut old = action.keys(edited);
+            let count = old.len();
+            old.retain(|key| !Button::parse(key, platform).is_some_and(|button| buttons.contains(&button)));
+            if old.len() != count {
+                keys.insert(other.into(), old.join("\n"));
+            }
+        }
+    }
+
+    pub(super) fn reset(self, keys: &mut Keymap, edited: &Bindings) {
+        let platform = edited.map.platform();
+        keys.remove(self.name(platform).0);
+        if let Action::Mouse(action) = self {
+            let defaults = action.bindings(keys, platform, &edited.holds[Hold::Stencil as usize]);
+            self.displace(keys, edited, &defaults);
+        }
+    }
+}
+
 impl Capture {
     pub(super) fn accepts_button(self) -> bool {
         match self.action {
@@ -35,19 +64,7 @@ impl Capture {
         }
         if let Some(next) = next {
             if let Some(button) = Button::parse(&next, platform) {
-                // Move only the colliding alternative, leaving the other bindings in place
-                for action in Mouse::ALL.into_iter().map(Action::Mouse).chain(bindings().iter().map(Action::Command)) {
-                    let (other, _) = action.name(platform);
-                    if other == id || matches!(action, Action::Command(_)) && !keys.contains_key(other) {
-                        continue;
-                    }
-                    let mut old = action.keys(edited);
-                    let count = old.len();
-                    old.retain(|key| Button::parse(key, platform) != Some(button));
-                    if old.len() != count {
-                        keys.insert(other.into(), old.join("\n"));
-                    }
-                }
+                self.action.displace(keys, edited, &[button]);
             }
             if !current.contains(&next) {
                 current.insert(self.slot.min(current.len()), next);

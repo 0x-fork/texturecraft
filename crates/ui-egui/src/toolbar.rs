@@ -9,7 +9,6 @@ use crate::TextureCraftApp;
 use crate::drawn_icon::DrawnIcon;
 use crate::frame_gizmo::warp_toolbar::{self, WarpTarget};
 use crate::i18n::{n_, tr};
-use crate::keymap::{shortcut_of, tip};
 use crate::state::{Mode, ViewLayout};
 use crate::theme::{GUTTER, Tokens, card};
 use crate::widgets::{bar_slider, drawn_icon_button, icon_button, icon_button_without_tooltip, icon_dropdown_button, icon_dropdown_button_width};
@@ -95,7 +94,7 @@ fn view_buttons(app: &mut TextureCraftApp, ui: &mut egui::Ui) {
     // Right-to-left: the UV checker is added first and sits rightmost
     ui.add_enabled_ui(project_open, |ui| {
         let checker = app.session.view == texturecraft_engine::ViewMode::UvChecker;
-        if icon_button(ui, ic::CHECKERBOARD, &tip(&app.ui.keymap, tr("UV checker"), "ui.uvChecker"), checker, button_size).clicked() {
+        if icon_button(ui, ic::CHECKERBOARD, &app.bindings.tip(tr("UV checker"), "ui.uvChecker"), checker, button_size).clicked() {
             let mode = if checker { "material" } else { "uvChecker" };
             app.run("viewport.view", json!({"mode": mode}));
         }
@@ -120,15 +119,15 @@ fn layout_dropdown(app: &mut TextureCraftApp, ui: &mut egui::Ui) {
     ];
 
     let (_, icon, label, command) = LAYOUTS.iter().find(|(layout, ..)| *layout == app.ui.layout).unwrap_or(&LAYOUTS[0]);
-    let tooltip = tip(&app.ui.keymap, tr(label), command);
+    let tooltip = app.bindings.tip(tr(label), command);
     let mut chosen = None;
     icon_dropdown(ui, "view_layout", icon, &tooltip, |ui| {
         for (layout, icon, label, command) in LAYOUTS {
-            if dropdown_row(ui, icon, tr(label), shortcut_of(&app.ui.keymap, command), app.ui.layout == layout) {
+            if dropdown_row(ui, icon, tr(label), app.bindings.hint(command), app.ui.layout == layout) {
                 chosen = Some(command);
             }
         }
-        if dropdown_row(ui, ic::ARROWS_LEFT_RIGHT, tr("Swap 3D/2D"), shortcut_of(&app.ui.keymap, "ui.layout.swap"), false) {
+        if dropdown_row(ui, ic::ARROWS_LEFT_RIGHT, tr("Swap 3D/2D"), app.bindings.hint("ui.layout.swap"), false) {
             chosen = Some("ui.layout.swap");
         }
     });
@@ -168,7 +167,7 @@ fn rotation_dropdown(app: &mut TextureCraftApp, ui: &mut egui::Ui) {
     let mut chosen = None;
     icon_dropdown(ui, "view_rotation", icon, tr(label), |ui| {
         for (choice, icon, label, command) in modes {
-            if dropdown_row(ui, icon, tr(label), shortcut_of(&app.ui.keymap, command), free == choice) {
+            if dropdown_row(ui, icon, tr(label), app.bindings.hint(command), free == choice) {
                 chosen = Some(command);
             }
         }
@@ -193,10 +192,10 @@ pub(crate) fn icon_dropdown(ui: &mut egui::Ui, id_salt: &str, icon: &str, toolti
 }
 
 /// One dropdown entry: icon, label and shortcut. Returns true when clicked
-fn dropdown_row(ui: &mut egui::Ui, icon: &str, label: &str, shortcut: Option<&str>, selected: bool) -> bool {
+fn dropdown_row(ui: &mut egui::Ui, icon: &str, label: &str, shortcut: Option<std::borrow::Cow<'_, str>>, selected: bool) -> bool {
     let mut button = egui::Button::new(format!("{icon}  {label}")).selected(selected);
     if let Some(shortcut) = shortcut {
-        button = button.shortcut_text(crate::keymap::shown(shortcut).as_ref());
+        button = button.shortcut_text(shortcut.as_ref());
     }
 
     ui.add(button).clicked()
@@ -386,7 +385,7 @@ fn mode_buttons(app: &mut TextureCraftApp, ui: &mut egui::Ui) {
     ] {
         // Greyed (Painting stays shown as the current mode) while no project is open
         let on = crate::menus::enabled(app, command);
-        let button = ui.add_enabled_ui(on, |ui| icon_button(ui, icon, &tip(&app.ui.keymap, label, command), app.ui.mode == mode, button_size)).inner;
+        let button = ui.add_enabled_ui(on, |ui| icon_button(ui, icon, &app.bindings.tip(label, command), app.ui.mode == mode, button_size)).inner;
         if button.clicked() {
             crate::menus::invoke(app, &ui.ctx().clone(), command);
         }
@@ -489,7 +488,7 @@ pub fn tool_shelf(app: &mut TextureCraftApp, ui: &mut egui::Ui) {
                         Tool::Clone => "tool.clone.absolute",
                         _ => &command,
                     };
-                    let hint = tip(&app.ui.keymap, tr(tool.label()), shortcut);
+                    let hint = app.bindings.tip(tr(tool.label()), shortcut);
                     let (usable, selected) = match app.ui.mode {
                         // In bake mode Paint is the cage or skew brush while one of them is being painted
                         Mode::Baking => {
@@ -571,7 +570,7 @@ pub fn rail(app: &mut TextureCraftApp, ui: &mut egui::Ui) {
                     continue;
                 }
 
-                let response = icon_button(ui, icon, &tip(&app.ui.keymap, tr(panel.name()), id), app.ui.rail_panel == Some(panel), RAIL_ICON_SIZE);
+                let response = icon_button(ui, icon, &app.bindings.tip(tr(panel.name()), id), app.ui.rail_panel == Some(panel), RAIL_ICON_SIZE);
                 crate::rail_popup::remember_icon(ui.ctx(), panel, response.rect);
                 if response.clicked() {
                     crate::rail_popup::toggle(app, panel);
