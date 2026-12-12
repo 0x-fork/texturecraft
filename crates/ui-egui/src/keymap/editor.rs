@@ -45,6 +45,13 @@ pub(super) fn row(ui: &mut Ui, keymap: &mut Keymap, edited: &Bindings, action: A
                 if icon_button(ui, ic::PENCIL_SIMPLE, &edit, waiting.is_some(), 20.0).clicked() {
                     *capture = waiting.is_none().then_some(Capture { action, slot, too_many: false });
                 }
+                if slot > 0 && slot < keys.len() {
+                    let remove = trf("Remove shortcut {number} for {item}", &[("number", &(slot + 1).to_string()), ("item", &item)]);
+                    if icon_button(ui, ic::X, &remove, false, 20.0).clicked() {
+                        Capture { action, slot, too_many: false }.apply(keymap, edited, None);
+                        *capture = None;
+                    }
+                }
                 if slot == 0 {
                     if !keys.is_empty() && keys.len() < craft_keymap::MAX_BINDINGS {
                         let add = trf("Add shortcut for {item}", &[("item", &item)]);

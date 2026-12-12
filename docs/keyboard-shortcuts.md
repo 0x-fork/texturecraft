@@ -2,8 +2,8 @@
 
 **Edit → Settings → Shortcuts** shows the bindings for the current platform.
 Select **+** to add another shortcut to an action. Select the pencil beside one
-shortcut to edit it. Press the new combination, Escape to cancel or Backspace or
-Delete to remove just that shortcut. The reset arrow restores all defaults for the
+shortcut to edit it. Select **×** beside an alternative to remove it. When recording,
+Escape cancels and Backspace or Delete clears the shortcut. The reset arrow restores all defaults for the
 action. **Help → Shortcuts list** opens the same settings page.
 
 Conflicting keyboard shortcuts are marked before you save. While Settings or the

@@ -26,7 +26,7 @@ impl Capture {
         }
     }
 
-    fn apply(self, keys: &mut Keymap, edited: &Bindings, next: Option<String>) {
+    pub(super) fn apply(self, keys: &mut Keymap, edited: &Bindings, next: Option<String>) {
         let platform = edited.map.platform();
         let (id, _) = self.action.name(platform);
         let mut current = self.action.keys(edited);

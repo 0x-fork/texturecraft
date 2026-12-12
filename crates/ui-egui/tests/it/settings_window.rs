@@ -519,7 +519,15 @@ fn the_shortcuts_page_has_editable_sections_a_reference_and_reset_all_to_default
     for action in ["Use tool", "Context menu", "Snap stencil rotation", "Move the stencil"] {
         assert!(!h.get_by_label(&format!("Edit the shortcut of {action}")).accesskit_node().is_disabled());
     }
-    assert!(h.get_by_label("Edit the shortcut of Camera zoom (wheel)").accesskit_node().is_disabled());
+    assert!(h.query_by_role_and_label(Role::Label, "Camera zoom (wheel)").is_some());
+    assert!(h.query_by_label("Edit the shortcut of Camera zoom (wheel)").is_none(), "wheel controls have no edit affordance");
+
+    assert!(h.query_by_label("Remove shortcut 1 for Switch to baking mode").is_none());
+    click(&mut h, "Remove shortcut 2 for Switch to baking mode");
+    assert_eq!(draft_keymap(&h)["ui.mode.bake"], "F8");
+    assert!(h.query_by_label("Remove shortcut 2 for Switch to baking mode").is_none());
+    click(&mut h, "Reset shortcut for Switch to baking mode");
+    assert!(h.query_by_label("Remove shortcut 2 for Switch to baking mode").is_some());
 
     click(&mut h, "Edit the shortcut of Transform stencil");
     press_key(&mut h, Key::K);

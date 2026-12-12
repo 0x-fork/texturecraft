@@ -702,7 +702,10 @@ pub(crate) fn actions_page(ui: &mut egui::Ui, keymap: &mut Keymap, recorder: &Bi
     }
 
     crate::settings_window::section(ui, n_("REFERENCE"));
-    locked_row(ui, "Camera zoom (wheel)", tr("Wheel"), n_("This mouse input is fixed"));
+    ui.horizontal(|ui| {
+        action_cell(ui, "Camera zoom (wheel)");
+        ui.label(tr("Wheel"));
+    });
 
     ui.add_space(12.0);
     if ui.button(tr("Reset all to default")).clicked() {
