@@ -579,6 +579,7 @@ pub fn stroke_template(tool: Tool, on_mask: bool) -> &'static str {
 }
 
 pub struct Session {
+    pub orm_export_device: Option<Arc<dyn texturecraft_compose::orm_export::OrmExportDevice>>,
     pub brush_device: Option<crate::brush_device::BrushBackend>,
     /// Rasterizes the paint camera's depth on the GPU (None: in software)
     pub depth_device: Option<Arc<dyn crate::depth_device::DepthDevice>>,
@@ -717,6 +718,7 @@ impl Session {
         let selected = doc.project.texture_sets.iter().enumerate().filter_map(|(index, texture_set)| texture_set.stack.last().map(|id| (index, *id))).collect();
 
         Ok(Session {
+            orm_export_device: None,
             brush_device: None,
             depth_device: None,
             composite_device: None,

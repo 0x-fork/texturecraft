@@ -517,7 +517,17 @@ impl Session {
                 &mesh_name,
                 options.padding != Padding::None,
                 |grid| Cow::Owned(grid.coverage_mask()),
-                |input| texturecraft_formats::export::render_planned_maps_streaming(input, options, plans, working_budget_bytes, &mut *sink).map_err(fe),
+                |input| {
+                    texturecraft_formats::export::render_planned_maps_with_device(
+                        input,
+                        options,
+                        plans,
+                        working_budget_bytes,
+                        self.orm_export_device.as_deref(),
+                        &mut *sink,
+                    )
+                    .map_err(fe)
+                },
             )?;
         }
 

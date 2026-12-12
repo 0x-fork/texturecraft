@@ -42,6 +42,7 @@ mod mask_gray;
 mod micro_detail;
 pub mod mip_level;
 mod organic;
+pub mod orm_export;
 mod padding_maps;
 pub mod pattern;
 mod pattern_context;
