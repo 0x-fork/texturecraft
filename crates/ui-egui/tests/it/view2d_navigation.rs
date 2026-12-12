@@ -182,7 +182,12 @@ fn alt_right_drag_zooms_in_to_the_right_and_out_upwards_as_measured() {
 fn alt_middle_and_ctrl_alt_left_pan_one_to_one_and_plain_middle_still_pans() {
     // A real Ctrl press sets both `ctrl` and `command`
     let ctrl = Modifiers { ctrl: true, command: true, ..Modifiers::NONE };
-    let cases = [(PointerButton::Middle, Modifiers::ALT), (PointerButton::Primary, Modifiers::ALT | ctrl), (PointerButton::Middle, Modifiers::NONE)];
+    let cases = [
+        (PointerButton::Primary, Modifiers::MAC_CMD | Modifiers::COMMAND | Modifiers::ALT),
+        (PointerButton::Middle, Modifiers::ALT),
+        (PointerButton::Primary, Modifiers::ALT | ctrl),
+        (PointerButton::Middle, Modifiers::NONE),
+    ];
     for (button, modifiers) in cases {
         let (mut harness, view) = app();
         let before = painted(&harness);
@@ -286,6 +291,22 @@ fn painting_follows_the_turned_view() {
 }
 
 #[test]
+fn brush_toggles_preserve_the_chosen_symmetry_axes() {
+    let (mut harness, _) = app();
+    harness.state_mut().session.tool.brush.symmetry.y = true;
+    harness.state_mut().session.tool.brush.symmetry.enabled = false;
+    press(&mut harness, Key::L);
+    assert!(harness.state().session.tool.brush.symmetry.any());
+    press(&mut harness, Key::L);
+    let symmetry = harness.state().session.tool.brush.symmetry;
+    assert!(!symmetry.any() && symmetry.y);
+    press(&mut harness, Key::D);
+    assert!(harness.state().session.tool.brush.lazy > 0.0);
+    press(&mut harness, Key::D);
+    assert_eq!(harness.state().session.tool.brush.lazy, 0.0);
+}
+
+#[test]
 fn ctrl_alt_left_pans_the_3d_camera_and_neither_orbits_it_nor_adjusts_the_brush() {
     let (mut harness, _) = app();
     harness.state_mut().ui.layout = ViewLayout::Only3D;
@@ -293,9 +314,11 @@ fn ctrl_alt_left_pans_the_3d_camera_and_neither_orbits_it_nor_adjusts_the_brush(
     let view = harness.state().viewport_rect;
     let (camera, brush) = (harness.state().session.camera, harness.state().session.tool.brush.clone());
 
-    // A real Ctrl press sets both `ctrl` and `command`
-    let ctrl = Modifiers { ctrl: true, command: true, ..Modifiers::NONE };
-    drag(&mut harness, PointerButton::Primary, Modifiers::ALT | ctrl, start(view), vec2(80.0, 30.0));
+    for modifier in [Modifiers::CTRL, Modifiers::MAC_CMD] {
+        let before = harness.state().session.camera;
+        drag(&mut harness, PointerButton::Primary, Modifiers::ALT | Modifiers::COMMAND | modifier, start(view), vec2(80.0, 30.0));
+        assert_ne!(harness.state().session.camera.target, before.target);
+    }
 
     let after = harness.state().session.camera;
     assert!(after.target != camera.target, "the camera panned");

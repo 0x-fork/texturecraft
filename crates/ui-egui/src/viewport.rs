@@ -904,10 +904,14 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
     app.viewport_rect = rect;
     let size = rect.size();
     app.session.viewport = Vec2::new(size.x.max(MIN_CAMERA_VIEWPORT), size.y.max(MIN_CAMERA_VIEWPORT));
-    let (alt, shift, snap) = ui.input(|input| (input.modifiers.alt, input.modifiers.shift, input.modifiers.shift && input.modifiers.command));
+    let modifiers = ui.input(|input| input.modifiers);
+    // On Mac Shift+Command orbits in steps, leaving Shift+Control for straight strokes
+    let snap_orbit = modifiers.mac_cmd && modifiers.shift && !modifiers.alt;
+    let (alt, shift) = (modifiers.alt || snap_orbit, modifiers.shift);
+    let snap = shift && (modifiers.ctrl || modifiers.command);
     let local = |pointer: egui::Pos2| Vec2::new(pointer.x - rect.left(), pointer.y - rect.top());
     let adjusting = brush_drag(app, ui, &response);
-    let ctrl = ui.input(|input| input.modifiers.ctrl);
+    let pan_modifier = modifiers.alt && (modifiers.command || modifiers.ctrl);
 
     // The move pad owns both pointer and wheel until release
     let holding = crate::move_on_model::holding(app, ui.ctx());
@@ -926,8 +930,8 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
     } else if response.dragged_by(PointerButton::Middle) {
         app.camera_glide = None;
         app.session.camera.pan(delta.x / size.y, delta.y / size.y);
-    } else if alt && ctrl && response.dragged_by(PointerButton::Primary) {
-        // Ctrl+Alt+left is "Camera translate (alt.)": it pans like the middle button
+    } else if pan_modifier && response.dragged_by(PointerButton::Primary) {
+        // Ctrl+Alt+left or Command+Option+left pans like the middle button
         app.camera_glide = None;
         app.session.camera.pan(delta.x / size.y, delta.y / size.y);
     } else if alt && response.dragged_by(PointerButton::Primary) {
@@ -940,7 +944,7 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
         }
     } else if response.dragged_by(PointerButton::Secondary) {
         app.camera_glide = None;
-        if alt {
+        if modifiers.alt {
             app.session.camera.zoom(-delta.y * DRAG_ZOOM_PER_POINT * app.ui.prefs.drag_zoom_scale());
         } else if shift {
             turn_environment(&mut app.session, delta.x * LIGHT_DEGREES_PER_POINT);
@@ -1062,6 +1066,23 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
             if app.run("effect.generator.pickPoint", params).is_some() {
                 crate::generator_point_pick::set(ui.ctx(), None);
             }
+        }
+    }
+
+    if camera_input
+        && !stencil_drag
+        && !adjusting
+        && let Some(pointer) = response.interact_pointer_pos()
+    {
+        let (at, viewport) = (local(pointer), app.session.viewport);
+        if pan_modifier
+            && response.clicked_by(PointerButton::Secondary)
+            && let Some(hit) = app.session.pick(at, viewport)
+            && let Some(set) = app.session.texture_set_of_material(hit.material)
+        {
+            app.run("textureSet.select", json!({"ts": set}));
+        } else if modifiers.ctrl && response.clicked_by(PointerButton::Middle) {
+            app.run("viewport.focusAt", json!({"x": at.x, "y": at.y, "viewport": [viewport.x, viewport.y]}));
         }
     }
 
@@ -2371,19 +2392,21 @@ fn view_2d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
     let tokens = Tokens::get(ui.ctx());
     let response = view_widget(ui, rect, view_2d_id(), Sense::click_and_drag());
     let size = rect.size();
-    let (alt, shift, snap) = ui.input(|input| (input.modifiers.alt, input.modifiers.shift, input.modifiers.shift && input.modifiers.command));
-    let ctrl = ui.input(|input| input.modifiers.ctrl);
+    let modifiers = ui.input(|input| input.modifiers);
+    let (alt, shift) = (modifiers.alt, modifiers.shift);
+    let pan_modifier = modifiers.command || modifiers.ctrl;
+    let snap = shift && pan_modifier;
     let adjusting = brush_drag(app, ui, &response);
     frame_uv_view_on_request(app, size);
 
-    // Middle drag and Ctrl+Alt+left pan without changing the brush
+    // Middle drag and Ctrl+Alt+left or Command+Option+left pan without changing the brush
     let delta = ui.input(|input| input.pointer.delta());
-    let ctrl_alt_pan = alt && ctrl && response.dragged_by(PointerButton::Primary);
+    let ctrl_alt_pan = alt && pan_modifier && response.dragged_by(PointerButton::Primary);
     if response.dragged_by(PointerButton::Middle) || ctrl_alt_pan {
         app.ui.uv_pan[0] += delta.x / size.x * 2.0;
         app.ui.uv_pan[1] -= delta.y / size.y * 2.0;
     }
-    let turning = alt && !ctrl && response.dragged_by(PointerButton::Primary);
+    let turning = alt && !pan_modifier && response.dragged_by(PointerButton::Primary);
     if turning {
         let radians = -delta.x * UV_RADIANS_PER_POINT * app.ui.prefs.orbit_scale();
         if shift {

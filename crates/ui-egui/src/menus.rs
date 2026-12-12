@@ -44,7 +44,7 @@ pub const CATALOG: &[Item] = &[
     sep("File"),
     it("File", "Open Sample Project", "project.sample", None),
     sep("File"),
-    it("File", "Close", "file.close", Some("Ctrl+F4")),
+    it("File", "Close", "file.close", Some(texturecraft_engine::file_cmds::close_shortcut(cfg!(target_os = "macos")))),
     sep("File"),
     it("File", "Save", "file.save", Some("Ctrl+S")),
     it("File", "Save As", "file.saveAs", Some("Ctrl+Shift+S")),
@@ -159,6 +159,14 @@ pub fn enabled(app: &TextureCraftApp, id: &str) -> bool {
         return false;
     }
 
+    if id == "ui.soloTextureSet" {
+        return app.session.project_open && app.session.doc.project.texture_sets.len() > 1;
+    }
+
+    if matches!(id, "ui.toggleSymmetry" | "ui.toggleLazy") {
+        return app.session.project_open && app.ui.mode == Mode::Painting;
+    }
+
     if id == "ui.recent.clear" {
         return !app.ui.recent.is_empty();
     }
@@ -244,6 +252,14 @@ pub fn invoke(app: &mut TextureCraftApp, ctx: &egui::Context, id: &str) {
         #[cfg(target_arch = "wasm32")]
         "ui.projectConfig" => crate::rail_popup::open(app, crate::docking::Panel::Display),
         "ui.settings" => app.ui.windows.settings = true,
+        "ui.soloTextureSet" => {
+            app.run("textureSet.visibility", serde_json::json!({"mode":"solo"}));
+        }
+        "ui.toggleSymmetry" => crate::symmetry::toggle_brush(app),
+        "ui.toggleLazy" => {
+            let lazy = crate::toolbar::toggled_lazy_distance(app.session.tool.brush.lazy);
+            app.run("tool.brush", serde_json::json!({ "lazy": lazy }));
+        }
         "ui.mode.bake" => app.ui.mode = Mode::Baking,
         "ui.mode.paint" => app.ui.mode = Mode::Painting,
         "ui.mode.render" => app.ui.mode = Mode::Rendering,
@@ -391,7 +407,7 @@ fn menu_item(app: &mut TextureCraftApp, ctx: &egui::Context, ui: &mut egui::Ui, 
     let checked = checked(app, item.id);
     let mut b = egui::Button::new((menu_mark(ui, checked), item_label(app, item)));
     if let Some(sc) = crate::keymap::shortcut_of(&app.ui.keymap, item.id) {
-        b = b.shortcut_text(sc);
+        b = b.shortcut_text(crate::keymap::shown(sc).as_ref());
     }
     if let Some(c) = checked {
         // Keep the accessible checked state; the checkmark supplies the visual state
