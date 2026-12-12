@@ -6,8 +6,8 @@ use serde_json::Value;
 use crate::commands::{CommandSpec, always, bad};
 use crate::{Result, Session, cmd};
 
-const CMD: &str = "project.autosaves";
-const DISCARD: &str = "project.autosave.discard";
+const LIST_COMMAND: &str = "project.autosaves";
+const DISCARD_COMMAND: &str = "project.autosave.discard";
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![
@@ -34,26 +34,30 @@ pub fn specs() -> Vec<CommandSpec> {
 
 #[cfg(target_arch = "wasm32")]
 fn list(_: &mut Session, _: &Value) -> Result<Value> {
-    Err(bad(CMD, "the browser keeps no autosave copies"))
+    Err(bad(LIST_COMMAND, "the browser keeps no autosave copies"))
 }
 
 #[cfg(target_arch = "wasm32")]
 fn discard(_: &mut Session, _: &Value) -> Result<Value> {
-    Err(bad(DISCARD, "the browser keeps no autosave copies"))
+    Err(bad(DISCARD_COMMAND, "the browser keeps no autosave copies"))
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 fn list(session: &mut Session, params: &Value) -> Result<Value> {
-    let folder = folder_of(session, params, CMD)?;
-    let copies = native::copies(&folder).map_err(|error| bad(CMD, format!("cannot read {}: {error}", folder.display())))?;
+    let folder = folder_of(session, params, LIST_COMMAND)?;
+    let copies = native::copies(&folder).map_err(|error| bad(LIST_COMMAND, format!("cannot read {}: {error}", folder.display())))?;
+
     Ok(serde_json::json!({ "copies": copies }))
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 fn discard(session: &mut Session, params: &Value) -> Result<Value> {
-    let folder = folder_of(session, params, DISCARD)?;
-    let path = params.get("path").and_then(Value::as_str).filter(|path| !path.is_empty()).ok_or_else(|| bad(DISCARD, "`path` is the copy to delete"))?;
-    native::discard(&folder, std::path::Path::new(path)).map_err(|error| bad(DISCARD, format!("cannot delete {path}: {error}")))?;
+    let folder = folder_of(session, params, DISCARD_COMMAND)?;
+    let path =
+        params.get("path").and_then(Value::as_str).filter(|path| !path.is_empty()).ok_or_else(|| bad(DISCARD_COMMAND, "`path` is the copy to delete"))?;
+
+    native::discard(&folder, std::path::Path::new(path)).map_err(|error| bad(DISCARD_COMMAND, format!("cannot delete {path}: {error}")))?;
+
     Ok(serde_json::json!({ "discarded": path }))
 }
 
@@ -70,7 +74,7 @@ fn folder_of(session: &Session, params: &Value, command: &str) -> Result<std::pa
 #[cfg(not(target_arch = "wasm32"))]
 pub use crate::autosave_copy::AutosaveCopy;
 #[cfg(not(target_arch = "wasm32"))]
-pub use native::{copies, held_by_another_run, record_origin};
+pub use native::{copies, held_by_another_run, is_current_copy, record_origin};
 
 #[cfg(not(target_arch = "wasm32"))]
 mod native {
@@ -98,7 +102,7 @@ mod native {
     pub fn record_origin(copy: &Path, saved_project: Option<&Path>, session: Option<&str>) -> Result<()> {
         let saved_project = saved_project.map(absolute);
 
-        // A path that is not Unicode cannot be kept in the record: the copy then reads as unsaved, and stays offered
+        // The origin format can only represent Unicode project paths
         let record = AutosaveRecord { saved_project: saved_project.and_then(|path| path.to_str().map(str::to_owned)), session: session.map(str::to_owned) };
         let bytes = serde_json::to_vec(&record).map_err(|error| EngineError::Other(error.to_string()))?;
         texturecraft_formats::write_atomic(&copy.with_extension(RECORD_EXT), &bytes).map_err(|error| EngineError::Other(error.to_string()))
@@ -113,9 +117,20 @@ mod native {
             Err(_) => return file_time(copy).is_some(),
         };
         let Some(run) = run else { return false };
-
         let Some(folder) = copy.parent() else { return false };
+
         own != Some(run.as_str()) && file_time(copy).is_some() && SessionMarker::remains(folder, &run)
+    }
+
+    /// Check the chosen copy without consulting other copies or their saved projects
+    pub fn is_current_copy(copy: &AutosaveCopy) -> std::io::Result<bool> {
+        let path = Path::new(&copy.path);
+        if written(path)?.is_none() {
+            return Ok(false);
+        }
+
+        let session = read_record(&path.with_extension(RECORD_EXT))?.and_then(|record| record.session);
+        Ok(session == copy.session)
     }
 
     /// The project files of `folder`, newest first; a folder not made yet holds none
@@ -131,14 +146,15 @@ mod native {
             if path.extension().is_some_and(|extension| extension == PROJECT_EXT)
                 && let Some(time) = written(&path)?
             {
+                // Refuse an incomplete listing before accumulating any more paths
+                if found.len() == MAX_COPIES {
+                    return Err(std::io::Error::other(format!("more than {MAX_COPIES} autosave copies")));
+                }
+
                 found.push((time, path));
             }
         }
 
-        // A listing that left copies out would look complete
-        if found.len() > MAX_COPIES {
-            return Err(std::io::Error::other(format!("more than {MAX_COPIES} autosave copies")));
-        }
         found.sort_by(|(first_time, first), (second_time, second)| second_time.cmp(first_time).then_with(|| first.cmp(second)));
 
         found
@@ -147,16 +163,13 @@ mod native {
                 let (saved_project, session) =
                     read_record(&path.with_extension(RECORD_EXT))?.map_or((None, None), |record| (record.saved_project, record.session));
 
-                // Only a saved project written after the copy was made is known to hold its work
+                // A tie leaves the copy eligible for recovery
                 let newer = saved_project.as_deref().and_then(|saved| file_time(Path::new(saved))).is_none_or(|saved_time| time >= saved_time);
-                Ok(AutosaveCopy {
-                    name: path.file_stem().map(|stem| stem.to_string_lossy().into_owned()).unwrap_or_default(),
-                    path: path.display().to_string(),
-                    modified: DateTime::<Utc>::from(time).to_rfc3339_opts(SecondsFormat::Secs, true),
-                    saved_project,
-                    newer,
-                    session,
-                })
+
+                let name = path.file_stem().and_then(|stem| stem.to_str()).unwrap_or_default().to_owned();
+                let path =
+                    path.into_os_string().into_string().map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidData, "autosave path is not Unicode"))?;
+                Ok(AutosaveCopy { name, path, modified: DateTime::<Utc>::from(time).to_rfc3339_opts(SecondsFormat::Secs, true), saved_project, newer, session })
             })
             .collect()
     }

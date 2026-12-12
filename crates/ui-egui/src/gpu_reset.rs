@@ -152,7 +152,7 @@ fn save_copy_after(app: &mut TextureCraftApp, folder: &Path, stop_cooks: impl Fn
     };
 
     std::fs::create_dir_all(folder).map_err(|error| error.to_string())?;
-    let path = app.autosave_path(folder);
+    let path = app.autosave_path(folder).map_err(|error| error.to_string())?;
     reservation.save(&path, &app.session.project_snapshot()).map_err(|error| error.to_string())?;
     Ok(path)
 }

@@ -1,7 +1,7 @@
 //! A running app's marker in its autosave folder. The app holds a lock on its own marker and deletes it when it quits
 //! normally, so a marker nobody holds was left by a run that ended some other way
 
-use std::fs::{File, OpenOptions};
+use std::fs::{File, OpenOptions, TryLockError};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -28,43 +28,77 @@ impl SessionMarker {
         let id = format!("{:x}-{started:x}-{:x}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
         let path = folder.join(format!("{id}.{MARKER_EXT}"));
         let mut file = OpenOptions::new().read(true).write(true).create_new(true).open(&path)?;
+
         file.try_lock()?;
 
-        // Written under the lock: an empty marker is one still being made, which no other run may claim
+        // An empty marker is invisible to claimers until its owner takes the lock
         file.write_all(MARKER_TEXT)?;
         file.sync_all()?;
+
         Ok(Self { file, path, id })
     }
 
     /// Take the markers in `folder` that no running app holds. Each stays locked while the returned value lives, so a
     /// second app starting now leaves it alone
-    pub fn claim_interrupted(folder: &Path) -> Vec<Self> {
-        let Ok(entries) = std::fs::read_dir(folder) else { return Vec::new() };
-        // Every entry: a limit would pass over markers behind a long run of copies
-        entries.flatten().filter_map(|entry| Self::claim(entry.path())).collect()
+    pub fn claim_interrupted(folder: &Path) -> io::Result<Vec<Self>> {
+        let entries = match std::fs::read_dir(folder) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(error),
+        };
+
+        // Every entry matters because copies can outnumber markers
+        let mut claimed = Vec::new();
+        for entry in entries {
+            if let Some(marker) = Self::claim(entry?.path())? {
+                claimed.push(marker);
+            }
+        }
+
+        Ok(claimed)
     }
 
-    fn claim(path: PathBuf) -> Option<Self> {
-        if path.extension()? != MARKER_EXT || !std::fs::symlink_metadata(&path).ok()?.is_file() {
-            return None;
+    fn claim(path: PathBuf) -> io::Result<Option<Self>> {
+        if path.extension().is_none_or(|extension| extension != MARKER_EXT) {
+            return Ok(None);
         }
 
-        let id = path.file_stem()?.to_str()?.to_owned();
-        let file = OpenOptions::new().read(true).write(true).open(&path).ok()?;
-        file.try_lock().ok()?;
-        if file.metadata().ok()?.len() == 0 {
-            return None;
+        let Some(id) = path.file_stem().and_then(|stem| stem.to_str()).filter(|id| valid_id(id)) else {
+            return Ok(None);
+        };
+
+        // Never take the lock ahead of the owner of a newly created marker
+        match std::fs::symlink_metadata(&path) {
+            Ok(metadata) if metadata.is_file() && metadata.len() > 0 => {}
+            Ok(_) => return Ok(None),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error),
         }
 
-        Some(Self { file, path, id })
+        let file = match OpenOptions::new().read(true).write(true).open(&path) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error),
+        };
+
+        match file.try_lock() {
+            Ok(()) => {}
+            Err(TryLockError::WouldBlock) => return Ok(None),
+            Err(TryLockError::Error(error)) => return Err(error),
+        }
+
+        // A normal quit may have removed the marker after we opened it
+        if !path.try_exists()? {
+            return Ok(None);
+        }
+
+        Ok(Some(Self { file, id: id.to_owned(), path }))
     }
 
     /// Whether the run `id` still has its marker in `folder`: it is running, or it ended unexpectedly and is not
     /// finished with
     pub(crate) fn remains(folder: &Path, id: &str) -> bool {
-        // Read from a record on disk, so only what an id is made of may name a file
-        let named = !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_hexdigit() || byte == b'-');
-        named && folder.join(format!("{id}.{MARKER_EXT}")).is_file()
+        valid_id(id) && folder.join(format!("{id}.{MARKER_EXT}")).is_file()
     }
 
     /// The id this run's autosave records carry
@@ -79,4 +113,9 @@ impl SessionMarker {
         drop(self.file);
         removed
     }
+}
+
+fn valid_id(id: &str) -> bool {
+    // Only session identifiers can name a marker
+    !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_hexdigit() || byte == b'-')
 }

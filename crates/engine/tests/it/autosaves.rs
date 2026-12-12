@@ -51,6 +51,7 @@ fn a_copy_is_newer_until_its_project_is_saved_after_it() {
         written(&copy, hour * age);
         record_origin(&copy, saved.map(PathBuf::as_path), None).unwrap();
     }
+
     // A project saved at the very moment of the copy is not known to hold its work
     let (tied, moment) = (folder.join("tied.saved"), SystemTime::now() - hour * 6);
     for path in [&tied, &folder.join("tied.tcraft")] {
@@ -58,6 +59,7 @@ fn a_copy_is_newer_until_its_project_is_saved_after_it() {
         std::fs::File::options().write(true).open(path).unwrap().set_modified(moment).unwrap();
     }
     record_origin(&folder.join("tied.tcraft"), Some(&tied), None).unwrap();
+
     // A copy an earlier version wrote has no record
     written(&folder.join("old.tcraft"), hour * 5);
 
@@ -84,6 +86,23 @@ fn damaged_records_and_other_files_do_not_hide_a_copy() {
 
     assert_eq!(copies, [("hero".to_string(), true, None)]);
     std::fs::remove_dir_all(&folder).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn listing_refuses_a_copy_path_the_protocol_cannot_represent() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let folder = tempfile::tempdir().unwrap();
+    let copy = folder.path().join(OsStr::from_bytes(b"draft-\xff.tcraft"));
+    let other = folder.path().join("draft-�.tcraft");
+    written(&copy, Duration::ZERO);
+    written(&other, Duration::ZERO);
+
+    let result = execute(&mut session(), "project.autosaves", &json!({"dir": folder.path()}));
+
+    assert!(result.unwrap_err().to_string().contains("Unicode"), "a listed path must identify exactly one copy");
 }
 
 #[test]
@@ -113,19 +132,32 @@ fn only_a_run_that_ended_without_retiring_its_marker_is_claimed_once() {
     let crashed = SessionMarker::start(&folder).unwrap();
     let crashed_id = crashed.id().to_owned();
     drop(crashed);
+
     // A marker another run is still making, and a file that is no marker
-    std::fs::write(folder.join("starting.running"), b"").unwrap();
+    std::fs::write(folder.join("00-ab-0.running"), b"").unwrap();
+    std::fs::write(folder.join("not-a-session.running"), b"running\n").unwrap();
     std::fs::write(folder.join("notes.txt"), b"x").unwrap();
 
-    let claimed = SessionMarker::claim_interrupted(&folder);
+    let claimed = SessionMarker::claim_interrupted(&folder).unwrap();
 
     let ids: Vec<&str> = claimed.iter().map(SessionMarker::id).collect();
     assert_eq!(ids, [crashed_id.as_str()]);
-    assert!(SessionMarker::claim_interrupted(&folder).is_empty(), "a second app leaves a claimed marker alone");
+    assert!(SessionMarker::claim_interrupted(&folder).unwrap().is_empty(), "a second app leaves a claimed marker alone");
     drop(claimed);
-    assert_eq!(SessionMarker::claim_interrupted(&folder).len(), 1, "an unresolved marker is offered again");
+    assert_eq!(SessionMarker::claim_interrupted(&folder).unwrap().len(), 1, "an unresolved marker is offered again");
     running.retire().unwrap();
     std::fs::remove_dir_all(&folder).unwrap();
+}
+
+#[test]
+fn marker_discovery_distinguishes_a_missing_folder_from_an_unreadable_listing() {
+    let folder = tempfile::tempdir().unwrap();
+    let missing = folder.path().join("missing");
+    let file = folder.path().join("not-a-directory");
+    std::fs::write(&file, b"file").unwrap();
+
+    assert!(SessionMarker::claim_interrupted(&missing).unwrap().is_empty());
+    assert!(SessionMarker::claim_interrupted(&file).is_err());
 }
 
 #[test]

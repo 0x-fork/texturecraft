@@ -842,8 +842,9 @@ In the app, `viewport.frame` also resets the 2D view (pan, zoom and rotation), a
 
 `project.autosaves {dir?}` lists the autosave copies, newest first: `path`, `name`, `modified`
 (RFC 3339, UTC), `savedProject` (the project file the copy was made from; null for a project never
-saved, or a copy without a record), `newer` (false once that file has been saved after the copy) and
+saved or whose path is unknown), `newer` (false once that file has been saved after the copy) and
 `session` (the app run that wrote it, or null).
+Listing returns an error if a copy’s path cannot be represented in JSON.
 The desktop app lists its own `autosave` folder; elsewhere give `dir`. Automation clients are refused
 `dir`, as every host folder; they are refused `project.autosaves` altogether, as without `dir` it reads
 the window's own folder. Both commands work with no project open. Beside each copy the app keeps a
@@ -858,12 +859,13 @@ While it runs, the desktop app holds a lock on `<run>.running` in the autosave f
 on a normal quit. At startup, copies that are `newer` and were written by a run that left its marker
 are offered in **Recover Unsaved Work**: Recover (`file.open`, as an unsaved project), Show in folder
 and Discard. Copies left unanswered are offered again at the next start. Runs started with
-`--control` do none of this.
+`--control` skip session markers and the startup dialog.
 
 An autosave never writes over a copy of another run whose marker is still there: a saved project's
 copy then takes another name, until the app that found the interrupted run quits. While an app
 writes a saved project's copy it holds a lock on the copy's `.claim` file (named like the record), so
-a second app with the same project open takes another name too.
+a second app with the same project open takes another name too. A run reuses its chosen name
+for subsequent autosaves of that project, including when its preferred names were occupied.
 
 ## Camera views and projection
 

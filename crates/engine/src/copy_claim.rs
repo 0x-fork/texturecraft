@@ -29,8 +29,8 @@ impl CopyClaim {
         }
     }
 
-    /// Whether this is the claim on `copy`
-    pub fn is_for(&self, copy: &Path) -> bool {
-        self.copy == copy
+    /// The copy protected by this claim
+    pub fn path(&self) -> &Path {
+        &self.copy
     }
 }

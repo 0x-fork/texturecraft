@@ -1,11 +1,12 @@
 //! After a run that did not close normally, a dialog offers the autosave copies it left that may hold work their saved
 //! projects lack: recover one, show it in its folder, or discard it. What is left unanswered is offered again
 
+use std::collections::HashSet;
 use std::path::Path;
 
 use egui::{Role, Ui, WidgetInfo};
 use serde_json::json;
-use texturecraft_engine::autosave_cmds::{AutosaveCopy, copies};
+use texturecraft_engine::autosave_cmds::{AutosaveCopy, copies, is_current_copy};
 use texturecraft_engine::session_marker::SessionMarker;
 
 use crate::autosave_name::project_stem;
@@ -16,9 +17,13 @@ use crate::widgets::primary_button;
 use crate::{TextureCraftApp, user_dir};
 
 /// The dialog's first width
-const DIALOG_WIDTH: f32 = 420.0;
+const DIALOG_WIDTH_POINTS: f32 = 420.0;
 /// The most height the list takes before it scrolls
-const LIST_HEIGHT: f32 = 280.0;
+const LIST_HEIGHT_POINTS: f32 = 280.0;
+/// Bound layout and accessibility work per frame while keeping every copy reachable by keyboard
+const COPIES_PER_PAGE: usize = 16;
+/// Stable egui layer for the recovery dialog and its keyboard controls
+const DIALOG_ID: &str = "autosave_recovery";
 
 /// The interrupted runs this app has taken on, and the copies of theirs still unanswered
 pub(crate) struct AutosaveRecovery {
@@ -28,8 +33,9 @@ pub(crate) struct AutosaveRecovery {
     closed: bool,
     /// The path of the copy waiting for the answer to its delete question
     deleting: Option<String>,
-    /// Move the keyboard to the dialog's first answer on its next frame
-    take_focus: bool,
+    page: usize,
+    /// The row whose safest answer should take keyboard focus on the next frame
+    focus_row: Option<usize>,
     /// The copy being opened: the dialog says so for a frame before the app stops to read it
     opening: Option<RecoveryOpening>,
 }
@@ -45,12 +51,17 @@ impl TextureCraftApp {
         let folder = user_dir(crate::autosave_name::AUTOSAVE_DIR);
         match SessionMarker::start(&folder) {
             Ok(marker) => self.session_marker = Some(marker),
-            Err(error) => log::warn!("an unexpected exit of this run will go unnoticed: {error}"),
+            Err(error) => {
+                log::warn!("could not mark this session for recovery: {error}");
+                self.toast(trf("Automatic recovery may be unavailable for this session: {error}", &[("error", &error)]), true);
+                self.announce_latest_toast();
+            }
         }
 
-        match AutosaveRecovery::of(&folder, SessionMarker::claim_interrupted(&folder)) {
+        match AutosaveRecovery::of(&folder) {
             Ok(recovery) => self.autosave_recovery = recovery,
             Err(error) => {
+                log::warn!("could not look for interrupted sessions and their autosaves: {error}");
                 self.toast(trf("Could not look for unsaved work: {error}", &[("error", &error)]), true);
                 self.announce_latest_toast();
             }
@@ -59,33 +70,39 @@ impl TextureCraftApp {
 
     /// A normal quit: retire this run's marker and those of the interrupted runs whose copies were all answered
     pub fn finish_session(&mut self) {
-        let mut done: Vec<SessionMarker> = self.session_marker.take().into_iter().collect();
-        if let Some(recovery) = self.autosave_recovery.take() {
-            let AutosaveRecovery { markers, copies, .. } = recovery;
-            done.extend(markers.into_iter().filter(|marker| !copies.iter().any(|copy| written_by(copy, marker))));
-        }
-
-        for marker in done {
+        if let Some(marker) = self.session_marker.take() {
             retire(marker);
         }
-    }
 
-    /// The autosave copy at `path` was opened as an unsaved project, so it no longer needs offering
-    pub(crate) fn answer_recovery(&mut self, path: &Path) {
-        if let Some(recovery) = &mut self.autosave_recovery {
-            recovery.copies.retain(|copy| Path::new(&copy.path) != path);
-
-            // A question about a copy no longer listed is not asked
-            if recovery.deleting.as_deref().is_some_and(|asked| Path::new(asked) == path) {
-                recovery.deleting = None;
-                recovery.take_focus = true;
-            }
+        if let Some(mut recovery) = self.autosave_recovery.take() {
+            retire_answered(&mut recovery.markers, &recovery.copies);
         }
     }
-}
 
-fn written_by(copy: &AutosaveCopy, marker: &SessionMarker) -> bool {
-    copy.session.as_deref() == Some(marker.id())
+    /// Remove the answered copy and report whether it belonged to the recovery list
+    pub(crate) fn answer_recovery(&mut self, path: &Path) -> bool {
+        let Some(recovery) = &mut self.autosave_recovery else { return false };
+        let Some(index) = recovery.copies.iter().position(|copy| Path::new(&copy.path) == path) else { return false };
+
+        recovery.copies.remove(index);
+        if recovery.deleting.as_deref().is_some_and(|asked| Path::new(asked) == path) {
+            recovery.deleting = None;
+        }
+
+        recovery.focus(index.min(recovery.copies.len().saturating_sub(1)));
+        true
+    }
+
+    /// Restore keyboard focus and announce an error after an attempted recovery
+    pub(crate) fn recovery_failed(&mut self, path: &str) {
+        if let Some(recovery) = &mut self.autosave_recovery
+            && !recovery.closed
+            && let Some(index) = recovery.copies.iter().position(|copy| copy.path == path)
+        {
+            recovery.focus(index);
+            self.announce_latest_toast();
+        }
+    }
 }
 
 fn retire(marker: SessionMarker) {
@@ -94,26 +111,43 @@ fn retire(marker: SessionMarker) {
     }
 }
 
+/// Retire markers with no unanswered copies, leaving the others locked for their caller
+fn retire_answered(markers: &mut Vec<SessionMarker>, copies: &[AutosaveCopy]) {
+    let outstanding: HashSet<&str> = copies.iter().filter_map(|copy| copy.session.as_deref()).collect();
+    for marker in markers.extract_if(.., |marker| !outstanding.contains(marker.id())) {
+        retire(marker);
+    }
+}
+
 impl AutosaveRecovery {
-    /// The copies of `folder` that the runs of `markers` left newer than their projects; None when there are none to
-    /// offer. A marker with nothing to offer is retired. A folder that cannot be listed is an error, and its markers
-    /// are only let go, so a later start can try again
-    fn of(folder: &Path, markers: Vec<SessionMarker>) -> Result<Option<Self>, String> {
+    /// Offer newer copies left by interrupted runs. A marker with nothing to offer is retired.
+    /// A listing error releases the locks and leaves the markers for a later start.
+    fn of(folder: &Path) -> std::io::Result<Option<Self>> {
+        let mut markers = SessionMarker::claim_interrupted(folder)?;
         if markers.is_empty() {
             return Ok(None);
         }
 
-        let listed = copies(folder).map_err(|error| {
-            log::warn!("could not list the autosave copies: {error}");
-            error.to_string()
-        })?;
-        let offered: Vec<AutosaveCopy> = listed.into_iter().filter(|copy| copy.newer && markers.iter().any(|marker| written_by(copy, marker))).collect();
-        let (kept, empty): (Vec<_>, Vec<_>) = markers.into_iter().partition(|marker| offered.iter().any(|copy| written_by(copy, marker)));
-        for marker in empty {
-            retire(marker);
-        }
+        let mut offered = copies(folder)?;
+        let interrupted: HashSet<&str> = markers.iter().map(SessionMarker::id).collect();
+        offered.retain(|copy| copy.newer && copy.session.as_deref().is_some_and(|id| interrupted.contains(id)));
 
-        Ok((!offered.is_empty()).then_some(Self { markers: kept, copies: offered, closed: false, deleting: None, take_focus: true, opening: None }))
+        offered.shrink_to_fit();
+        retire_answered(&mut markers, &offered);
+        Ok((!offered.is_empty()).then_some(Self { markers, copies: offered, closed: false, deleting: None, page: 0, focus_row: Some(0), opening: None }))
+    }
+
+    fn focus(&mut self, index: usize) {
+        self.page = index / COPIES_PER_PAGE;
+        self.focus_row = Some(index);
+    }
+
+    fn cancel_discard(&mut self) {
+        if let Some(path) = self.deleting.take()
+            && let Some(index) = self.copies.iter().position(|copy| copy.path == path)
+        {
+            self.focus(index);
+        }
     }
 }
 
@@ -122,10 +156,30 @@ pub(crate) fn visible(app: &TextureCraftApp) -> bool {
     app.autosave_recovery.as_ref().is_some_and(|recovery| !recovery.closed && !recovery.copies.is_empty())
 }
 
-/// Escape answers the delete question first, then closes the dialog; it goes no further, so it doesn't cancel a stroke.
-/// Read in `menus::shortcuts` before the shortcuts run, while no widget has the keyboard
-pub(crate) fn keys_in(app: &mut TextureCraftApp, input: &mut egui::InputState, popup_open: bool) {
-    if popup_open || app.ui.windows.unsaved.is_some() || !input.consume_key(egui::Modifiers::NONE, egui::Key::Escape) {
+/// Whether another surface owns Escape while the recovery window is open
+pub(crate) fn escape_taken(app: &TextureCraftApp, ctx: &egui::Context) -> bool {
+    let windows = &app.ui.windows;
+    let export = &app.ui.export;
+    egui::Popup::is_any_open(ctx)
+        || ctx.memory(|memory| memory.top_modal_layer().is_some())
+        || crate::framework::focused_widget(ctx).and_then(|id| ctx.read_response(id)).is_some_and(|widget| widget.layer_id.id != egui::Id::unique(DIALOG_ID))
+        || crate::color_picker::open_window(ctx).is_some()
+        || windows.unsaved.is_some()
+        || windows.confirm_reset_ui
+        || windows.project_config.is_some()
+        || windows.import_resources.is_some()
+        || export.ask.is_some()
+        || export.pending_drop.is_some()
+        || app.layer_pick_list.is_some()
+        || app.picking_color.is_some()
+        || app.picking_id_color.is_some()
+        || app.picking_symmetry_plane
+        || crate::generator_point_pick::armed(ctx).is_some()
+}
+
+/// Route Escape before user shortcuts when recovery owns the key.
+pub(crate) fn keys_in(app: &mut TextureCraftApp, input: &mut egui::InputState) {
+    if !input.consume_key(egui::Modifiers::NONE, egui::Key::Escape) {
         return;
     }
 
@@ -133,29 +187,21 @@ pub(crate) fn keys_in(app: &mut TextureCraftApp, input: &mut egui::InputState, p
         && recovery.opening.is_none()
     {
         if recovery.deleting.is_some() {
-            recovery.deleting = None;
-            recovery.take_focus = true;
+            recovery.cancel_discard();
         } else {
             recovery.closed = true;
         }
     }
 }
 
-/// Whether `copy` is still the one listed: this run's autosave may have replaced it since. An error says nothing
-/// about the copy, so the caller keeps it
-fn still_listed(copy: &AutosaveCopy) -> std::io::Result<bool> {
-    let Some(folder) = Path::new(&copy.path).parent() else { return Ok(false) };
-    Ok(copies(folder)?.iter().any(|now| now.path == copy.path && now.session == copy.session))
-}
-
 /// Whether `copy` can be acted on; otherwise says why not
 fn check(app: &mut TextureCraftApp, copy: &AutosaveCopy) -> bool {
-    match still_listed(copy) {
+    match is_current_copy(copy) {
         Ok(true) => return true,
         Ok(false) => stale(app, copy),
         Err(error) => {
-            app.toast(trf("Could not read the autosave folder: {error}", &[("error", &error)]), true);
-            app.announce_latest_toast();
+            app.toast(trf("Could not read the autosave copy: {error}", &[("error", &error)]), true);
+            app.recovery_failed(&copy.path);
         }
     }
 
@@ -163,10 +209,12 @@ fn check(app: &mut TextureCraftApp, copy: &AutosaveCopy) -> bool {
 }
 
 pub(crate) fn show(app: &mut TextureCraftApp, ctx: &egui::Context) {
-    let Some(recovery) = &mut app.autosave_recovery else { return };
-    if recovery.closed || recovery.copies.is_empty() {
+    if !visible(app) || app.ui.windows.unsaved.is_some() {
         return;
     }
+
+    let escape = ctx.input(|input| input.key_pressed(egui::Key::Escape)) && !escape_taken(app, ctx);
+    let Some(recovery) = &mut app.autosave_recovery else { return };
 
     if let Some(opening) = &mut recovery.opening {
         if opening.announced {
@@ -178,23 +226,41 @@ pub(crate) fn show(app: &mut TextureCraftApp, ctx: &egui::Context) {
         ctx.request_repaint();
     }
 
-    let Some(recovery) = &mut app.autosave_recovery else { return };
-    let take_focus = std::mem::take(&mut recovery.take_focus);
-    // Not the raw events: `keys_in` takes an Escape no widget had, and it must not answer twice
-    let escape = ctx.input(|input| input.key_pressed(egui::Key::Escape));
-    let escape = escape && app.ui.windows.unsaved.is_none() && !egui::Popup::is_any_open(ctx) && recovery.opening.is_none();
+    let focus_row = recovery.focus_row.take();
+    let escape = escape && recovery.opening.is_none();
     let asking = recovery.deleting.is_some();
     let mut open = true;
     let mut not_now = false;
     let mut request = None;
-    crate::windows::dialog(ctx, "autosave_recovery", tr("Recover Unsaved Work"), &mut open).default_width(DIALOG_WIDTH).show(ctx, |ui| {
+
+    crate::windows::dialog(ctx, DIALOG_ID, tr("Recover Unsaved Work"), &mut open).default_width(DIALOG_WIDTH_POINTS).show(ctx, |ui| {
         ui.label(tr("TextureCraft did not close normally. These autosave copies may hold work your saved projects lack."));
         ui.separator();
-        egui::ScrollArea::vertical().max_height(LIST_HEIGHT).auto_shrink([false, true]).show(ui, |ui| {
-            for (index, copy) in recovery.copies.iter().enumerate() {
+
+        let pages = recovery.copies.len().div_ceil(COPIES_PER_PAGE);
+        if pages > 1 {
+            ui.add_enabled_ui(recovery.opening.is_none(), |ui| {
+                ui.horizontal(|ui| {
+                    let page = recovery.page;
+                    let previous = ui.add_enabled(page > 0, egui::Button::new(tr("Previous page"))).clicked();
+                    ui.label(trf("Page {page} of {pages}", &[("page", &(page + 1)), ("pages", &pages)]));
+                    let next = ui.add_enabled(page + 1 < pages, egui::Button::new(tr("Next page"))).clicked();
+
+                    if previous || next {
+                        recovery.deleting = None;
+                        let selected_page = if previous { page - 1 } else { page + 1 };
+                        recovery.focus(selected_page * COPIES_PER_PAGE);
+                    }
+                });
+            });
+        }
+
+        let first = recovery.page * COPIES_PER_PAGE;
+        egui::ScrollArea::vertical().id_salt(("recovery_copies", recovery.page)).max_height(LIST_HEIGHT_POINTS).auto_shrink([false, true]).show(ui, |ui| {
+            for (index, copy) in recovery.copies.iter().enumerate().skip(first).take(COPIES_PER_PAGE) {
                 let deleting = recovery.deleting.as_deref() == Some(copy.path.as_str());
                 let opening = recovery.opening.is_some();
-                ui.add_enabled_ui(!opening, |ui| row(ui, index, copy, deleting, take_focus && (index == 0 || deleting), &mut request));
+                ui.add_enabled_ui(!opening, |ui| row(ui, index, copy, deleting, focus_row == Some(index), &mut request));
                 ui.separator();
             }
         });
@@ -218,11 +284,11 @@ pub(crate) fn show(app: &mut TextureCraftApp, ctx: &egui::Context) {
         }
     }
 
+    // Keep a pending open until the next frame reads its copy
     if let Some(request) = request {
         answer(app, request);
     } else if (not_now || !open)
         && let Some(recovery) = &mut app.autosave_recovery
-        // The copy being opened is read next frame, so the dialog stays until then
         && recovery.opening.is_none()
     {
         recovery.closed = true;
@@ -236,7 +302,7 @@ fn row(ui: &mut Ui, index: usize, copy: &AutosaveCopy, deleting: bool, focus: bo
     ui.label(trf("Autosaved {time}", &[("time", &local_time(&copy.modified))]));
     match &copy.saved_project {
         Some(project) => ui.label(trf("Project: {path}", &[("path", project)])),
-        None => ui.label(tr("Never saved")),
+        None => ui.label(tr("No known saved project")),
     };
 
     ui.horizontal_wrapped(|ui| {
@@ -245,6 +311,7 @@ fn row(ui: &mut Ui, index: usize, copy: &AutosaveCopy, deleting: bool, focus: bo
             if named_button(ui, egui::Button::new(tr("Delete copy")), tr("Delete copy"), name).clicked() {
                 *request = Some(RecoveryRequest::Discard(index));
             }
+
             let keep = named_button(ui, egui::Button::new(tr("Cancel")), tr("Cancel"), name);
             if focus {
                 keep.request_focus();
@@ -252,6 +319,7 @@ fn row(ui: &mut Ui, index: usize, copy: &AutosaveCopy, deleting: bool, focus: bo
             if keep.clicked() {
                 *request = Some(RecoveryRequest::Keep);
             }
+
             return;
         }
 
@@ -288,8 +356,7 @@ fn answer(app: &mut TextureCraftApp, request: RecoveryRequest) {
     let Some(recovery) = &mut app.autosave_recovery else { return };
     let index = match request {
         RecoveryRequest::Keep => {
-            recovery.deleting = None;
-            recovery.take_focus = true;
+            recovery.cancel_discard();
             return;
         }
         RecoveryRequest::Recover(index) | RecoveryRequest::Show(index) | RecoveryRequest::AskToDiscard(index) | RecoveryRequest::Discard(index) => index,
@@ -321,15 +388,13 @@ fn answer(app: &mut TextureCraftApp, request: RecoveryRequest) {
         }
         RecoveryRequest::AskToDiscard(_) => {
             recovery.deleting = Some(copy.path);
-            recovery.take_focus = true;
+            recovery.focus(index);
         }
         RecoveryRequest::Discard(_) => {
             if app.run("project.autosave.discard", json!({ "path": copy.path })).is_some() {
                 app.answer_recovery(Path::new(&copy.path));
-                if let Some(recovery) = &mut app.autosave_recovery {
-                    recovery.deleting = None;
-                    recovery.take_focus = true;
-                }
+            } else {
+                app.recovery_failed(&copy.path);
             }
         }
         RecoveryRequest::Keep => {}
@@ -347,7 +412,11 @@ fn stale(app: &mut TextureCraftApp, copy: &AutosaveCopy) {
 fn open_copy(app: &mut TextureCraftApp) {
     let Some(recovery) = &mut app.autosave_recovery else { return };
     let Some(opening) = recovery.opening.take() else { return };
-    let Some(copy) = recovery.copies.iter().find(|copy| copy.path == opening.path).cloned() else { return };
+    let Some(index) = recovery.copies.iter().position(|copy| copy.path == opening.path) else { return };
+    let copy = recovery.copies[index].clone();
+
+    // Return to this row if the unsaved-changes question is canceled
+    recovery.focus(index);
 
     if check(app, &copy) {
         crate::windows::open_path(app, &copy.path);

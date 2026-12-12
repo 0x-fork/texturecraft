@@ -192,8 +192,17 @@ fn unsaved(app: &mut TextureCraftApp, ctx: &egui::Context) {
             #[cfg(target_arch = "wasm32")]
             file_action(app, ctx, "file.save");
         }
-        // Going ahead anyway: the changes are let go
-        Some(false) => app.session.modified = false,
+        Some(false) => {
+            // Keep the current document dirty until its replacement opens successfully
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Unsaved::Open(path) = pending {
+                app.ui.windows.unsaved = None;
+                open_project(app, &path);
+                return;
+            }
+
+            app.session.modified = false;
+        }
         None if saved_by_dialog => {}
         None => return,
     }
@@ -213,7 +222,7 @@ fn unsaved(app: &mut TextureCraftApp, ctx: &egui::Context) {
             }
         }
         #[cfg(not(target_arch = "wasm32"))]
-        Unsaved::Open(path) => open_path(app, &path),
+        Unsaved::Open(path) => open_project(app, &path),
         Unsaved::Load(name, bytes) => crate::web_files::load(app, &name, std::sync::Arc::unwrap_or_clone(bytes)),
     }
 }
@@ -763,14 +772,20 @@ fn reimport_mesh(app: &mut TextureCraftApp, path: String) {
 /// Open a project or mesh by path (menus, Recent projects, drag and drop).
 #[cfg(not(target_arch = "wasm32"))]
 pub fn open_path(app: &mut TextureCraftApp, path: &str) {
-    #[cfg(not(target_arch = "wasm32"))]
     if ask_to_save(app, crate::state::Unsaved::Open(path.into())) {
         return;
     }
 
+    open_project(app, path);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn open_project(app: &mut TextureCraftApp, path: &str) {
     if app.run("file.open", json!({"path": path})).is_some() {
         remember(app, path);
         app.ui.mode = Mode::Painting;
+    } else {
+        app.recovery_failed(path);
     }
 }
 

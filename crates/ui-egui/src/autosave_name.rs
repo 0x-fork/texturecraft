@@ -2,6 +2,7 @@
 //! even if several projects share a name or a project is renamed.
 
 use std::ffi::OsStr;
+use std::io;
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
@@ -10,6 +11,7 @@ use texturecraft_engine::copy_claim::CopyClaim;
 use texturecraft_engine::core::PROJECT_EXT;
 use texturecraft_engine::formats::export::sanitize_library_stem;
 
+use crate::autosave_claim::AutosaveClaim;
 use crate::{TextureCraftApp, user_dir};
 
 /// Name of the data subfolder holding autosave copies
@@ -34,11 +36,10 @@ impl TextureCraftApp {
             return false;
         };
 
-        if !is_copy_in(&path, &user_dir(AUTOSAVE_DIR)) {
+        if !self.answer_recovery(&path) && !is_copy_in(&path, &user_dir(AUTOSAVE_DIR)) {
             return false;
         }
 
-        self.answer_recovery(&path);
         self.session.path = None;
         self.session.modified = true;
         true
@@ -54,55 +55,61 @@ impl TextureCraftApp {
         result
     }
 
-    /// The open project's autosave file in `folder`. A saved project's copy is named after its file and stays the
-    /// same across restarts, unless another run holds it ([`held_by_another_run`]) or another running app is writing it
-    /// ([`CopyClaim`]): then the next free name is taken.
-    /// An unsaved project's copy keeps its first autosave name until the project is saved
-    pub(crate) fn autosave_path(&mut self, folder: &Path) -> PathBuf {
-        let Some(saved) = self.session.path.as_deref() else {
+    pub(crate) fn release_changed_autosave_claim(&mut self) {
+        if self.autosave_claim.as_ref().is_some_and(|claim| !claim.matches(&self.session)) {
             self.autosave_claim = None;
+        }
+    }
+
+    /// Choose an autosave destination, keeping the same name while this project holds it.
+    /// For a saved project, prefer a name that is also stable across runs.
+    pub(crate) fn autosave_path(&mut self, folder: &Path) -> io::Result<PathBuf> {
+        self.release_changed_autosave_claim();
+        if let Some(claim) = &self.autosave_claim
+            && claim.lock.path().parent() == Some(folder)
+        {
+            return Ok(claim.lock.path().to_path_buf());
+        }
+
+        let Some(saved) = self.session.path.as_deref() else {
             let project = self.session.project_id;
             if let Some((owner, name)) = &self.unsaved_autosave_file
                 && *owner == project
             {
-                return folder.join(name);
+                return Ok(folder.join(name));
             }
 
             let name = file_name(&self.session.doc.project.name, new_suffix(project));
             let path = folder.join(&name);
             self.unsaved_autosave_file = Some((project, name));
-            return path;
+            return Ok(path);
         };
 
-        let saved = absolute(Path::new(saved));
-        let stem = saved.file_stem().map_or_else(|| self.session.doc.project.name.clone(), |stem| stem.to_string_lossy().into_owned());
-        let key = saved.as_os_str().as_encoded_bytes();
+        let saved_path = absolute(Path::new(saved));
+        let stem = saved_path.file_stem().map_or_else(|| self.session.doc.project.name.clone(), |stem| stem.to_string_lossy().into_owned());
+        let key = saved_path.as_os_str().as_encoded_bytes();
         let own = self.session_marker.as_ref().map(|marker| marker.id());
+        let suffixes = (0..MAX_COPY_NAMES).map(|attempt| copy_suffix(key, attempt)).chain(std::iter::once_with(|| new_suffix(self.session.project_id)));
 
-        for attempt in 0..MAX_COPY_NAMES {
-            let copy = folder.join(file_name(&stem, copy_suffix(key, attempt)));
-            if self.autosave_claim.as_ref().is_some_and(|claim| claim.is_for(&copy)) {
-                return copy;
-            }
+        let mut claim_error = None;
+        for suffix in suffixes {
+            let copy = folder.join(file_name(&stem, suffix));
 
-            // Claimed before it is checked, so no other app can take it in between
-            let claim = match CopyClaim::take(&copy) {
-                Ok(Some(claim)) => Some(claim),
-                Ok(None) => continue,
+            // Hold the name before checking which run wrote the copy
+            match CopyClaim::take(&copy) {
+                Ok(Some(lock)) if !held_by_another_run(&copy, own) => {
+                    self.autosave_claim = Some(AutosaveClaim::new(&self.session, saved, lock));
+                    return Ok(copy);
+                }
+                Ok(_) => {}
                 Err(error) => {
                     log::warn!("could not claim {}: {error}", copy.display());
-                    None
+                    claim_error = Some(error);
                 }
-            };
-
-            if !held_by_another_run(&copy, own) {
-                self.autosave_claim = claim;
-                return copy;
             }
         }
 
-        self.autosave_claim = None;
-        folder.join(file_name(&stem, new_suffix(self.session.project_id)))
+        Err(claim_error.unwrap_or_else(|| io::Error::other("no free autosave copy name")))
     }
 }
 
@@ -250,32 +257,32 @@ mod tests {
         let mut first = app(project("hero"));
         let mut second = app(project("hero"));
 
-        let (one, other) = (first.autosave_path(folder), second.autosave_path(folder));
+        let (one, other) = (first.autosave_path(folder).unwrap(), second.autosave_path(folder).unwrap());
 
         assert_ne!(one, other, "another instance never writes the same file");
         assert!(name_of(&one).starts_with("hero-") && name_of(&one).ends_with(".tcraft"), "{one:?}");
         assert_eq!(one.parent(), Some(folder));
-        assert_eq!(first.autosave_path(folder), one, "the next autosave replaces this project's copy");
+        assert_eq!(first.autosave_path(folder).unwrap(), one, "the next autosave replaces this project's copy");
 
         first.session.switch_to(project("hero"));
-        assert_ne!(first.autosave_path(folder), one, "a new project of the same name starts its own copy");
+        assert_ne!(first.autosave_path(folder).unwrap(), one, "a new project of the same name starts its own copy");
     }
 
     #[test]
     fn renaming_an_unsaved_project_keeps_its_autosave_copy() {
         let folder = Path::new("autosave");
         let mut app = app(project("hero"));
-        let copy = app.autosave_path(folder);
+        let copy = app.autosave_path(folder).unwrap();
 
         for name in ["Knight", "Knight final"] {
             texturecraft_engine::execute(&mut app.session, "project.rename", &serde_json::json!({"name": name})).unwrap();
 
-            assert_eq!(app.autosave_path(folder), copy);
+            assert_eq!(app.autosave_path(folder).unwrap(), copy);
         }
 
         app.session.switch_to(project("Knight"));
 
-        assert_ne!(app.autosave_path(folder), copy);
+        assert_ne!(app.autosave_path(folder).unwrap(), copy);
     }
 
     #[test]
@@ -285,7 +292,7 @@ mod tests {
         let copy_of = |saved: &str| {
             let mut app = app(project("hero"));
             app.session.path = Some(saved.to_string());
-            app.autosave_path(folder)
+            app.autosave_path(folder).unwrap()
         };
 
         let first = copy_of("work/Hero_v1.tcraft");
@@ -310,14 +317,77 @@ mod tests {
         let mut second = saved_app();
 
         // Neither has written yet, so no record tells them apart
-        let one = first.autosave_path(folder.path());
-        let other = second.autosave_path(folder.path());
+        let one = first.autosave_path(folder.path()).unwrap();
+        let other = second.autosave_path(folder.path()).unwrap();
         assert_ne!(one, other);
-        assert_eq!(first.autosave_path(folder.path()), one);
-        assert_eq!(second.autosave_path(folder.path()), other);
+        assert_eq!(first.autosave_path(folder.path()).unwrap(), one);
+        assert_eq!(second.autosave_path(folder.path()).unwrap(), other);
 
         drop(first);
-        assert_eq!(saved_app().autosave_path(folder.path()), one, "the name is free once its app is gone");
+        assert_eq!(saved_app().autosave_path(folder.path()).unwrap(), one, "the name is free once its app is gone");
+    }
+
+    #[test]
+    fn a_saved_project_keeps_its_fallback_copy_while_preferred_names_are_held() {
+        let folder = tempfile::tempdir().unwrap();
+        let saved = absolute(Path::new("work/hero.tcraft"));
+        let mut app = app(project("hero"));
+        app.session.path = Some(saved.to_str().unwrap().to_owned());
+        let claims: Vec<_> = (0..MAX_COPY_NAMES)
+            .map(|attempt| {
+                let name = file_name("hero", copy_suffix(saved.as_os_str().as_encoded_bytes(), attempt));
+                CopyClaim::take(&folder.path().join(name)).unwrap().unwrap()
+            })
+            .collect();
+
+        let copy = app.autosave_path(folder.path()).unwrap();
+        std::fs::write(&copy, b"first autosave").unwrap();
+        let next = app.autosave_path(folder.path()).unwrap();
+
+        assert_eq!(next, copy, "the next autosave replaces the previous archive");
+        drop(claims);
+    }
+
+    #[test]
+    fn switching_projects_releases_the_old_claim_after_its_writer_finishes() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut app = app(project("first"));
+        app.session.path = Some("work/first.tcraft".to_owned());
+        let mut first_copy = app.autosave_path(folder.path()).unwrap();
+
+        for name in ["second", "third", "fourth"] {
+            let writer = app.autosave_claim.as_ref().unwrap().lock.clone();
+            app.run("file.close", serde_json::json!({})).unwrap();
+
+            assert!(app.autosave_claim.is_none());
+            assert!(CopyClaim::take(&first_copy).unwrap().is_none(), "the writer still owns the name");
+
+            drop(writer);
+            assert!(CopyClaim::take(&first_copy).unwrap().is_some(), "the finished writer releases the old name");
+
+            app.session.switch_to(project(name));
+            app.session.path = Some(format!("work/{name}.tcraft"));
+            first_copy = app.autosave_path(folder.path()).unwrap();
+        }
+    }
+
+    #[test]
+    fn an_unavailable_claim_keeps_the_existing_copy_and_uses_another_name() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut app = app(project("hero"));
+        app.session.path = Some("work/hero.tcraft".to_owned());
+        let preferred = app.autosave_path(folder.path()).unwrap();
+        app.autosave_claim = None;
+        let claim = preferred.with_extension("claim");
+        std::fs::remove_file(&claim).unwrap();
+        std::fs::create_dir(&claim).unwrap();
+        std::fs::write(&preferred, b"previous copy").unwrap();
+
+        let next = app.autosave_path(folder.path()).unwrap();
+
+        assert_ne!(next, preferred);
+        assert!(CopyClaim::take(&next).unwrap().is_none(), "the new name is locked");
+        assert_eq!(std::fs::read(&preferred).unwrap(), b"previous copy");
     }
 
     #[test]
@@ -328,7 +398,7 @@ mod tests {
             app.session.path = Some("work/hero.tcraft".to_string());
             app
         };
-        let left = saved_app().autosave_path(folder.path());
+        let left = saved_app().autosave_path(folder.path()).unwrap();
         let crashed = SessionMarker::start(folder.path()).unwrap();
         std::fs::write(&left, b"unsaved work").unwrap();
         record_origin(&left, None, Some(crashed.id())).unwrap();
@@ -336,24 +406,24 @@ mod tests {
 
         let mut later = saved_app();
         later.session_marker = Some(SessionMarker::start(folder.path()).unwrap());
-        let other = later.autosave_path(folder.path());
+        let other = later.autosave_path(folder.path()).unwrap();
         assert_ne!(other, left);
 
         std::fs::write(&other, b"later work").unwrap();
         record_origin(&other, None, later.session_marker.as_ref().map(SessionMarker::id)).unwrap();
-        assert_eq!(later.autosave_path(folder.path()), other, "a run keeps replacing its own copy");
+        assert_eq!(later.autosave_path(folder.path()).unwrap(), other, "a run keeps replacing its own copy");
 
-        for marker in SessionMarker::claim_interrupted(folder.path()) {
+        for marker in SessionMarker::claim_interrupted(folder.path()).unwrap() {
             marker.retire().unwrap();
         }
-        assert_eq!(saved_app().autosave_path(folder.path()), left, "the name is free once that run is finished with");
+        assert_eq!(saved_app().autosave_path(folder.path()).unwrap(), left, "the name is free once that run is finished with");
     }
 
     #[test]
     fn only_a_project_opened_from_a_copy_is_detached_from_its_file() {
         let folder = user_dir(AUTOSAVE_DIR);
         let mut app = app(project("hero"));
-        let copy = app.autosave_path(&folder);
+        let copy = app.autosave_path(&folder).unwrap();
 
         // Ordinary files and copies kept elsewhere retain their save paths
         let elsewhere = folder.join("kept").join(name_of(&copy));
@@ -421,7 +491,7 @@ mod tests {
         assert!(app.session.modified, "closing asks to save the recovered work");
         assert_eq!(app.session.doc.project.name, "hero");
 
-        let next = app.autosave_path(&user_dir(AUTOSAVE_DIR));
+        let next = app.autosave_path(&user_dir(AUTOSAVE_DIR)).unwrap();
         let next_name = name_of(&next);
 
         assert!(next_name.starts_with("hero-copy-"), "{next_name}");
