@@ -131,7 +131,7 @@ fn an_interrupted_runs_copies_are_offered_until_answered() {
         std::fs::File::create(path).unwrap();
     }
 
-    check_startup_listing_error(&folder);
+    check_startup_listing_error(&folder, &extra_copies);
     press(&mut second, "Delete copy: unwanted");
     assert!(!unwanted.exists());
 
@@ -189,6 +189,12 @@ fn an_interrupted_runs_copies_are_offered_until_answered() {
     drop(third);
 
     check_paged_history(&folder);
+    check_unrelated_archives(&folder);
+    check_properties_escape(&folder);
+    check_replaced_delete(&folder);
+    check_shared_names(&folder);
+    check_stale_after_prompt(&folder, false);
+    check_stale_after_prompt(&folder, true);
 }
 
 fn check_paged_history(folder: &Path) {
@@ -240,9 +246,13 @@ fn check_paged_history(folder: &Path) {
     harness.state_mut().finish_session();
 }
 
-fn check_startup_listing_error(folder: &Path) {
+fn check_startup_listing_error(folder: &Path, copies: &[PathBuf]) {
     let crashed = SessionMarker::start(folder).unwrap();
     let marker = folder.join(format!("{}.running", crashed.id()));
+    let record = serde_json::json!({"session": crashed.id()}).to_string();
+    for copy in copies {
+        std::fs::write(copy.with_extension("origin.json"), &record).unwrap();
+    }
     drop(crashed);
 
     let mut harness = start();
@@ -252,4 +262,152 @@ fn check_startup_listing_error(folder: &Path) {
     assert!(announced, "a failed listing is announced at startup");
     harness.state_mut().finish_session();
     assert!(marker.exists(), "a failed listing leaves the marker for a retry");
+    for copy in copies {
+        std::fs::remove_file(copy.with_extension("origin.json")).unwrap();
+    }
+}
+
+fn check_unrelated_archives(folder: &Path) {
+    let crashed = SessionMarker::start(folder).unwrap();
+    let copy = left_behind(folder, "only interrupted copy", crashed.id());
+    drop(crashed);
+
+    for index in 0..10_000 {
+        let archive = format!("other-{index}.tcraft");
+        std::fs::File::create(folder.join(&archive)).unwrap();
+        if index % 2 == 0 {
+            std::fs::write(folder.join(&archive).with_extension("origin.json"), b"{\"session\":\"abc\",\"savedProject\":null}").unwrap();
+        }
+    }
+
+    let mut harness = start();
+
+    assert!(offers(&harness, "only interrupted copy"));
+    assert!(harness.state_mut().run("project.autosaves", serde_json::json!({})).is_none(), "general listing still reports an incomplete result");
+
+    press(&mut harness, "Discard: only interrupted copy");
+    press(&mut harness, "Delete copy: only interrupted copy");
+    harness.state_mut().finish_session();
+    assert!(!copy.exists());
+    for entry in std::fs::read_dir(folder).unwrap() {
+        let path = entry.unwrap().path();
+        if path.file_name().unwrap().to_string_lossy().starts_with("other-") {
+            std::fs::remove_file(path).unwrap();
+        }
+    }
+}
+
+fn check_properties_escape(folder: &Path) {
+    use texturecraft_ui_egui::properties_popup::PropertiesPopup;
+
+    let crashed = SessionMarker::start(folder).unwrap();
+    let copy = left_behind(folder, "popup check", crashed.id());
+    drop(crashed);
+    let mut harness = start();
+    harness.state_mut().session.switch_to(project("active"));
+    harness.run_steps(2);
+    harness.state_mut().properties_popup = Some(PropertiesPopup::Open { at: egui::pos2(15.0, 90.0), bounds: harness.ctx.content_rect() });
+    harness.run_steps(2);
+    let focused = harness.ctx.memory(|memory| memory.focused());
+    if let Some(focused) = focused {
+        harness.ctx.memory_mut(|memory| memory.surrender_focus(focused));
+    }
+
+    harness.key_press(egui::Key::Escape);
+    harness.run_steps(3);
+
+    assert!(harness.state().properties_popup.is_none(), "Escape closes Properties first");
+    assert!(offers(&harness, "popup check"));
+    harness.key_press(egui::Key::Escape);
+    harness.run_steps(3);
+    assert!(!offers(&harness, "popup check"));
+    std::fs::remove_file(copy).unwrap();
+    harness.state_mut().finish_session();
+}
+
+fn check_replaced_delete(folder: &Path) {
+    let crashed = SessionMarker::start(folder).unwrap();
+    let copy = left_behind(folder, "before delete", crashed.id());
+    let record = copy.with_extension("origin.json");
+    let original_record = std::fs::read(&record).unwrap();
+    drop(crashed);
+    let mut harness = start();
+    press(&mut harness, "Discard: before delete");
+    execute(&mut project("different archive"), "file.saveCopy", &serde_json::json!({ "path": copy })).unwrap();
+    let replacement = std::fs::read(&copy).unwrap();
+
+    press(&mut harness, "Delete copy: before delete");
+
+    assert_eq!(std::fs::read(&copy).expect("the replacement was not deleted"), replacement);
+    assert_eq!(std::fs::read(&record).unwrap(), original_record);
+    std::fs::remove_file(copy).unwrap();
+    harness.state_mut().finish_session();
+}
+
+fn check_shared_names(folder: &Path) {
+    let crashed = SessionMarker::start(folder).unwrap();
+    let first = left_behind(folder, "Scene", crashed.id());
+    let second = folder.join("Scene-copy-0123456789abcdee.tcraft");
+    execute(&mut project("different scene"), "file.saveCopy", &serde_json::json!({ "path": second })).unwrap();
+    record_origin(&second, None, Some(crashed.id())).unwrap();
+    drop(crashed);
+    let mut harness = start();
+
+    for path in [&first, &second] {
+        let copy_name = path.file_stem().unwrap().to_str().unwrap();
+        for action in ["Recover", "Discard"] {
+            let name = format!("{action}: {copy_name}");
+            let button = harness.get_by_label(&name);
+            assert_eq!(button.accesskit_node().role(), egui::accesskit::Role::Button);
+        }
+    }
+
+    harness.get_by_label("Discard: Scene-copy-0123456789abcdee").focus();
+    harness.run_steps(2);
+    harness.key_press(egui::Key::Enter);
+    harness.run_steps(3);
+
+    assert!(harness.query_by_label("Delete copy: Scene-copy-0123456789abcdee").is_some());
+    assert!(harness.get_by_label("Cancel: Scene-copy-0123456789abcdee").is_focused());
+    press(&mut harness, "Delete copy: Scene-copy-0123456789abcdee");
+    assert!(first.exists() && !second.exists());
+    std::fs::remove_file(first).unwrap();
+    harness.state_mut().finish_session();
+}
+
+fn check_stale_after_prompt(folder: &Path, save: bool) {
+    let name = if save { "after save" } else { "after discard changes" };
+    let crashed = SessionMarker::start(folder).unwrap();
+    let copy = left_behind(folder, name, crashed.id());
+    drop(crashed);
+    let mut harness = start();
+    let saved = tempfile::tempdir().unwrap();
+    let saved_path = saved.path().join("original.tcraft");
+    harness.state_mut().session.switch_to(project("original"));
+    harness.state_mut().session.path = Some(saved_path.to_str().unwrap().to_owned());
+    harness.state_mut().session.modified = true;
+    harness.run_steps(2);
+    press(&mut harness, &format!("Recover: {name}"));
+    harness.run_steps(2);
+    assert!(harness.state().ui.windows.unsaved.is_some(), "the recovery selection reached the save prompt");
+
+    execute(&mut project("replacement"), "file.saveCopy", &serde_json::json!({ "path": copy })).unwrap();
+    std::fs::remove_file(copy.with_extension("origin.json")).unwrap();
+
+    press(&mut harness, if save { "Save" } else { "Don't save" });
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while harness.state().ui.windows.unsaved.is_some() {
+        assert!(std::time::Instant::now() < deadline, "the save prompt did not finish");
+        harness.step();
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    harness.run_steps(3);
+
+    assert_eq!(harness.state().session.doc.project.name, "original");
+    assert_eq!(harness.state().session.modified, !save);
+    assert_eq!(saved_path.is_file(), save);
+    assert!(harness.get_by_label(&format!("Recover: {name}")).is_focused(), "keep and refocus the original recovery row");
+    assert!(harness.query_all_by_label_contains("has changed").any(|node| node.accesskit_node().live() == egui::accesskit::Live::Polite));
+    std::fs::remove_file(copy).unwrap();
+    harness.state_mut().finish_session();
 }

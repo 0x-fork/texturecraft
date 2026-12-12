@@ -55,6 +55,7 @@ fn a_failing_autosave_is_announced_once_until_it_works_again() {
     // The notice is matched by its English text, whatever the system's language
     harness.state_mut().ui.prefs.language = "en".into();
     harness.step();
+    harness.state_mut().watch_sessions();
     harness.state_mut().ui.prefs.autosave_minutes = 1;
     harness.state_mut().session.modified = true;
 
@@ -78,6 +79,8 @@ fn a_failing_autosave_is_announced_once_until_it_works_again() {
         .find(|path| path.extension().is_some_and(|ext| ext == "tcraft"))
         .unwrap();
     let record = copy.with_extension("origin.json");
+    let listed = texturecraft_engine::autosave_cmds::copies(&root.join("autosave")).unwrap();
+    assert!(listed.iter().any(|entry| entry.session.is_some()), "an autosave after storage returns carries the run ID");
     std::fs::remove_file(&record).unwrap();
     std::fs::create_dir(&record).unwrap();
     std::fs::remove_file(&copy).unwrap();
@@ -95,4 +98,5 @@ fn a_failing_autosave_is_announced_once_until_it_works_again() {
         harness.query_all_by_label_contains("the copy was written").any(|node| node.accesskit_node().live() == Live::Polite),
         "announce that the archive survived the record failure"
     );
+    harness.state_mut().finish_session();
 }

@@ -136,6 +136,12 @@ pub enum Unsaved {
     /// Open this project or mesh file.
     #[cfg(not(target_arch = "wasm32"))]
     Open(String),
+    /// Recheck the recovery selection after the prompt before opening its archive
+    #[cfg(not(target_arch = "wasm32"))]
+    Recover {
+        copy: std::sync::Arc<texturecraft_engine::autosave_cmds::AutosaveCopy>,
+        version: u64,
+    },
     /// Open a project or mesh file's bytes (picked or dropped in the browser): its name and bytes.
     Load(String, std::sync::Arc<Vec<u8>>),
 }

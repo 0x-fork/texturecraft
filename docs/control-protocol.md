@@ -852,8 +852,9 @@ record named like it, with `.origin.json` in place of `.tcraft`, holding the sav
 the run.
 
 `project.autosave.discard {path, dir?}` deletes a copy and its record; it refuses anything that is
-not a project file directly inside that folder. Automation clients are refused it, as it takes a host
-path.
+not a project file directly inside that folder. If another writer holds the name, retry after it
+releases its claim. The recovery dialog also passes an internal `ifVersion` value so confirmation
+only deletes the archive it offered. Automation clients are refused the command, as it takes a host path.
 
 While it runs, the desktop app holds a lock on `<run>.running` in the autosave folder and deletes it
 on a normal quit. At startup, copies that are `newer` and were written by a run that left its marker

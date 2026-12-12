@@ -454,7 +454,10 @@ pub struct TextureCraftApp {
     project_name_editor_opening: Option<u64>,
     #[cfg(not(target_arch = "wasm32"))]
     autosave_notice: autosave_notice::AutosaveNotice,
-    /// This run's marker in the autosave folder; None until [`TextureCraftApp::watch_sessions`]
+    /// Only interactive desktop startup enables recovery
+    #[cfg(not(target_arch = "wasm32"))]
+    session_recovery_enabled: bool,
+    /// This run's marker in the autosave folder
     #[cfg(not(target_arch = "wasm32"))]
     session_marker: Option<texturecraft_engine::session_marker::SessionMarker>,
     /// Keeps other running apps off the copy name this one writes a saved project's autosave to
@@ -653,6 +656,8 @@ impl TextureCraftApp {
             project_name_editor_opening: None,
             #[cfg(not(target_arch = "wasm32"))]
             autosave_notice: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            session_recovery_enabled: false,
             #[cfg(not(target_arch = "wasm32"))]
             session_marker: None,
             #[cfg(not(target_arch = "wasm32"))]
@@ -1391,6 +1396,10 @@ impl TextureCraftApp {
 
         self.next_autosave = now + period;
         let dir = user_dir(autosave_name::AUTOSAVE_DIR);
+        if let Err(error) = self.ensure_session_marker(&dir) {
+            log::warn!("could not mark this session for recovery: {error}");
+        }
+
         let path = match self.autosave_path(&dir) {
             Ok(path) => path,
             Err(error) => {

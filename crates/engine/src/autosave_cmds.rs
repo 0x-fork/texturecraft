@@ -25,7 +25,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Discard autosave copy",
             [],
             None,
-            "{path: a copy in the autosave folder, dir?: that folder (default: the app's own)}: delete the copy and its record",
+            "{path: a copy in the autosave folder, dir?: that folder (default: the app's own), ifVersion?: the recovery selection's version}: delete the copy and its record",
             always,
             discard
         ),
@@ -55,8 +55,10 @@ fn discard(session: &mut Session, params: &Value) -> Result<Value> {
     let folder = folder_of(session, params, DISCARD_COMMAND)?;
     let path =
         params.get("path").and_then(Value::as_str).filter(|path| !path.is_empty()).ok_or_else(|| bad(DISCARD_COMMAND, "`path` is the copy to delete"))?;
+    let version =
+        params.get("ifVersion").map(|value| value.as_u64().ok_or_else(|| bad(DISCARD_COMMAND, "`ifVersion` is the selected copy version"))).transpose()?;
 
-    native::discard(&folder, std::path::Path::new(path)).map_err(|error| bad(DISCARD_COMMAND, format!("cannot delete {path}: {error}")))?;
+    native::discard(&folder, std::path::Path::new(path), version).map_err(|error| bad(DISCARD_COMMAND, format!("cannot delete {path}: {error}")))?;
 
     Ok(serde_json::json!({ "discarded": path }))
 }
@@ -74,10 +76,13 @@ fn folder_of(session: &Session, params: &Value, command: &str) -> Result<std::pa
 #[cfg(not(target_arch = "wasm32"))]
 pub use crate::autosave_copy::AutosaveCopy;
 #[cfg(not(target_arch = "wasm32"))]
-pub use native::{copies, held_by_another_run, is_current_copy, record_origin};
+pub use native::{copies, current_copy_version, held_by_another_run, is_current_copy, record_origin, recovery_copies};
 
 #[cfg(not(target_arch = "wasm32"))]
 mod native {
+    use std::collections::HashSet;
+    use std::fs::Metadata;
+    use std::hash::{DefaultHasher, Hash, Hasher};
     use std::io::Read;
     use std::path::{Path, PathBuf};
     use std::time::SystemTime;
@@ -87,7 +92,8 @@ mod native {
 
     use crate::autosave_copy::AutosaveCopy;
     use crate::autosave_record::AutosaveRecord;
-    use crate::session_marker::SessionMarker;
+    use crate::copy_claim::CopyClaim;
+    use crate::session_marker::{SessionMarker, valid_id};
     use crate::{EngineError, Result};
 
     /// A copy's record is its file name with this extension
@@ -108,74 +114,108 @@ mod native {
         texturecraft_formats::write_atomic(&copy.with_extension(RECORD_EXT), &bytes).map_err(|error| EngineError::Other(error.to_string()))
     }
 
-    /// Whether `copy` belongs to a run other than `own` that is still running or ended unexpectedly: writing over it
-    /// could lose work nobody has answered for
+    /// Whether `copy` could hold unanswered work from another run or has an unknown origin
     pub fn held_by_another_run(copy: &Path, own: Option<&str>) -> bool {
-        let run = match read_record(&copy.with_extension(RECORD_EXT)) {
-            Ok(record) => record.and_then(|record| record.session),
-            // Nobody can tell whose copy this is, so it is left alone
-            Err(_) => return file_time(copy).is_some(),
-        };
-        let Some(run) = run else { return false };
-        let Some(folder) = copy.parent() else { return false };
+        match std::fs::symlink_metadata(copy) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return false,
+            Ok(metadata) if metadata.is_file() => {}
+            _ => return true,
+        }
 
-        own != Some(run.as_str()) && file_time(copy).is_some() && SessionMarker::remains(folder, &run)
+        let Ok(Some(record)) = read_record(&copy.with_extension(RECORD_EXT)) else {
+            // Nobody can tell whose copy this is, so it is left alone
+            return true;
+        };
+
+        match record.session.as_deref() {
+            Some(run) if valid_id(run) => own != Some(run) && copy.parent().is_some_and(|folder| SessionMarker::remains(folder, run)),
+            Some(_) => true,
+            // Older and scripted runs can still identify their saved project without a session ID
+            None => record.saved_project.is_none(),
+        }
     }
 
     /// Check the chosen copy without consulting other copies or their saved projects
     pub fn is_current_copy(copy: &AutosaveCopy) -> std::io::Result<bool> {
+        Ok(current_copy_version(copy)?.is_some())
+    }
+
+    /// Read the version of the archive while its recovery record still belongs to the chosen run
+    pub fn current_copy_version(copy: &AutosaveCopy) -> std::io::Result<Option<u64>> {
         let path = Path::new(&copy.path);
-        if written(path)?.is_none() {
-            return Ok(false);
+        let Some(metadata) = regular_file(path)? else { return Ok(None) };
+
+        let modified = metadata.modified()?;
+        let session = read_record(&path.with_extension(RECORD_EXT))?.and_then(|record| record.session);
+        if session != copy.session {
+            return Ok(None);
         }
 
-        let session = read_record(&path.with_extension(RECORD_EXT))?.and_then(|record| record.session);
-        Ok(session == copy.session)
+        Ok(Some(copy_version(&metadata, modified, session.as_deref())))
     }
 
     /// The project files of `folder`, newest first; a folder not made yet holds none
     pub fn copies(folder: &Path) -> std::io::Result<Vec<AutosaveCopy>> {
+        scan_copies(folder, None)
+    }
+
+    /// Newer copies from the runs claimed for recovery, newest first
+    pub fn recovery_copies(folder: &Path, interrupted: &HashSet<&str>) -> std::io::Result<Vec<AutosaveCopy>> {
+        scan_copies(folder, Some(interrupted))
+    }
+
+    fn scan_copies(folder: &Path, interrupted: Option<&HashSet<&str>>) -> std::io::Result<Vec<AutosaveCopy>> {
         let entries = match std::fs::read_dir(folder) {
             Ok(entries) => entries,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
             Err(error) => return Err(error),
         };
-        let mut found: Vec<(SystemTime, PathBuf)> = Vec::new();
+        let mut found: Vec<(SystemTime, AutosaveCopy)> = Vec::new();
         for entry in entries {
             let path = entry?.path();
-            if path.extension().is_some_and(|extension| extension == PROJECT_EXT)
-                && let Some(time) = written(&path)?
-            {
-                // Refuse an incomplete listing before accumulating any more paths
-                if found.len() == MAX_COPIES {
-                    return Err(std::io::Error::other(format!("more than {MAX_COPIES} autosave copies")));
-                }
-
-                found.push((time, path));
+            if path.extension().is_none_or(|extension| extension != PROJECT_EXT) {
+                continue;
             }
+
+            let Some(metadata) = regular_file(&path)? else { continue };
+            if interrupted.is_none() && found.len() == MAX_COPIES {
+                return Err(std::io::Error::other(format!("more than {MAX_COPIES} autosave copies")));
+            }
+
+            let (saved_project, session) = read_record(&path.with_extension(RECORD_EXT))?.map_or((None, None), |record| (record.saved_project, record.session));
+            if let Some(runs) = interrupted
+                && !session.as_deref().is_some_and(|id| runs.contains(id))
+            {
+                continue;
+            }
+
+            // A tie leaves the copy eligible for recovery
+            let time = metadata.modified()?;
+            let newer = saved_project.as_deref().and_then(|saved| file_time(Path::new(saved))).is_none_or(|saved_time| time >= saved_time);
+            if interrupted.is_some() && !newer {
+                continue;
+            }
+
+            // Refuse an incomplete listing before accumulating any more paths
+            if found.len() == MAX_COPIES {
+                return Err(std::io::Error::other(format!("more than {MAX_COPIES} autosave copies")));
+            }
+
+            let version = interrupted.map(|_| copy_version(&metadata, time, session.as_deref()));
+            let name = path.file_stem().and_then(|stem| stem.to_str()).unwrap_or_default().to_owned();
+            let path = path.into_os_string().into_string().map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidData, "autosave path is not Unicode"))?;
+            let modified = DateTime::<Utc>::from(time).to_rfc3339_opts(SecondsFormat::Secs, true);
+            found.push((time, AutosaveCopy { name, path, modified, saved_project, newer, session, version }));
         }
 
-        found.sort_by(|(first_time, first), (second_time, second)| second_time.cmp(first_time).then_with(|| first.cmp(second)));
-
-        found
-            .into_iter()
-            .map(|(time, path)| {
-                let (saved_project, session) =
-                    read_record(&path.with_extension(RECORD_EXT))?.map_or((None, None), |record| (record.saved_project, record.session));
-
-                // A tie leaves the copy eligible for recovery
-                let newer = saved_project.as_deref().and_then(|saved| file_time(Path::new(saved))).is_none_or(|saved_time| time >= saved_time);
-
-                let name = path.file_stem().and_then(|stem| stem.to_str()).unwrap_or_default().to_owned();
-                let path =
-                    path.into_os_string().into_string().map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidData, "autosave path is not Unicode"))?;
-                Ok(AutosaveCopy { name, path, modified: DateTime::<Utc>::from(time).to_rfc3339_opts(SecondsFormat::Secs, true), saved_project, newer, session })
-            })
-            .collect()
+        found.sort_unstable_by(|(first_time, first), (second_time, second)| {
+            second_time.cmp(first_time).then_with(|| Path::new(&first.path).cmp(Path::new(&second.path)))
+        });
+        Ok(found.into_iter().map(|(_, copy)| copy).collect())
     }
 
     /// Delete the autosave copy at `path` and its record. Only a project file directly inside `folder` is deleted
-    pub(super) fn discard(folder: &Path, path: &Path) -> std::io::Result<()> {
+    pub(super) fn discard(folder: &Path, path: &Path, version: Option<u64>) -> std::io::Result<()> {
         let refuse = |reason: &str| std::io::Error::new(std::io::ErrorKind::InvalidInput, reason.to_owned());
         if path.extension().is_none_or(|extension| extension != PROJECT_EXT) {
             return Err(refuse("not a project file"));
@@ -186,8 +226,20 @@ mod native {
             return Err(refuse("not in the autosave folder"));
         }
 
-        if !std::fs::symlink_metadata(path)?.is_file() {
+        // Keep the name occupied until both files have been removed
+        let Some(_claim) = CopyClaim::take(path)? else {
+            return Err(std::io::Error::new(std::io::ErrorKind::WouldBlock, "the copy is in use; try again"));
+        };
+
+        let Some(metadata) = regular_file(path)? else {
             return Err(refuse("not a regular file"));
+        };
+
+        if let Some(version) = version {
+            let session = read_record(&path.with_extension(RECORD_EXT))?.and_then(|record| record.session);
+            if version != copy_version(&metadata, metadata.modified()?, session.as_deref()) {
+                return Err(refuse("the copy has changed since it was listed"));
+            }
         }
 
         std::fs::remove_file(path)?;
@@ -201,10 +253,27 @@ mod native {
         Ok(())
     }
 
+    /// A transient version for conditional discard, never saved in the origin record
+    fn copy_version(metadata: &Metadata, modified: SystemTime, session: Option<&str>) -> u64 {
+        let mut hasher = DefaultHasher::new();
+        (modified, metadata.created().ok(), metadata.len(), session).hash(&mut hasher);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            (metadata.dev(), metadata.ino(), metadata.ctime(), metadata.ctime_nsec()).hash(&mut hasher);
+        }
+
+        hasher.finish()
+    }
+
     /// When the regular file at `path` was last written; None when there is none, as for a link or a folder
     fn written(path: &Path) -> std::io::Result<Option<SystemTime>> {
+        regular_file(path)?.map(|metadata| metadata.modified()).transpose()
+    }
+
+    fn regular_file(path: &Path) -> std::io::Result<Option<Metadata>> {
         match std::fs::symlink_metadata(path) {
-            Ok(metadata) if metadata.is_file() => metadata.modified().map(Some),
+            Ok(metadata) if metadata.is_file() => Ok(Some(metadata)),
             Ok(_) => Ok(None),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(error) => Err(error),

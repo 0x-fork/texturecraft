@@ -306,6 +306,31 @@ mod tests {
     }
 
     #[test]
+    fn a_saved_project_leaves_a_copy_with_an_unknown_origin_alone() {
+        for origin in ["missing", "damaged", "directory", "unknown"] {
+            let folder = tempfile::tempdir().unwrap();
+            let saved_app = || {
+                let mut app = app(project("hero"));
+                app.session.path = Some("work/hero.tcraft".to_owned());
+                app
+            };
+            let preferred = saved_app().autosave_path(folder.path()).unwrap();
+            let record = preferred.with_extension("origin.json");
+            std::fs::write(&preferred, b"earlier work").unwrap();
+            match origin {
+                "damaged" => std::fs::write(record, b"invalid JSON").unwrap(),
+                "directory" => std::fs::create_dir(record).unwrap(),
+                "unknown" => record_origin(&preferred, None, None).unwrap(),
+                _ => {}
+            }
+
+            let next = saved_app().autosave_path(folder.path()).unwrap();
+
+            assert_ne!(next, preferred, "the {origin} origin cannot identify the archive");
+        }
+    }
+
+    #[test]
     fn two_running_apps_never_pick_one_copy_for_the_same_project() {
         let folder = tempfile::tempdir().unwrap();
         let saved_app = || {

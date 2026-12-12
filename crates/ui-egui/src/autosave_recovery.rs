@@ -6,7 +6,7 @@ use std::path::Path;
 
 use egui::{Role, Ui, WidgetInfo};
 use serde_json::json;
-use texturecraft_engine::autosave_cmds::{AutosaveCopy, copies, is_current_copy};
+use texturecraft_engine::autosave_cmds::{AutosaveCopy, current_copy_version, recovery_copies};
 use texturecraft_engine::session_marker::SessionMarker;
 
 use crate::autosave_name::project_stem;
@@ -29,6 +29,8 @@ const DIALOG_ID: &str = "autosave_recovery";
 pub(crate) struct AutosaveRecovery {
     markers: Vec<SessionMarker>,
     copies: Vec<AutosaveCopy>,
+    /// Names that need the copy suffix to distinguish their actions
+    shared_names: HashSet<String>,
     /// Closed by Not now: the copies stay unanswered
     closed: bool,
     /// The path of the copy waiting for the answer to its delete question
@@ -44,18 +46,16 @@ impl TextureCraftApp {
     /// Mark this run in the autosave folder and offer what interrupted runs left there. The desktop app calls this
     /// once at startup; scripted runs do not, so no dialog covers their window
     pub fn watch_sessions(&mut self) {
-        if self.session_marker.is_some() {
+        if self.session_recovery_enabled {
             return;
         }
 
+        self.session_recovery_enabled = true;
         let folder = user_dir(crate::autosave_name::AUTOSAVE_DIR);
-        match SessionMarker::start(&folder) {
-            Ok(marker) => self.session_marker = Some(marker),
-            Err(error) => {
-                log::warn!("could not mark this session for recovery: {error}");
-                self.toast(trf("Automatic recovery may be unavailable for this session: {error}", &[("error", &error)]), true);
-                self.announce_latest_toast();
-            }
+        if let Err(error) = self.ensure_session_marker(&folder) {
+            log::warn!("could not mark this session for recovery: {error}");
+            self.toast(trf("Automatic recovery may be unavailable for this session: {error}", &[("error", &error)]), true);
+            self.announce_latest_toast();
         }
 
         match AutosaveRecovery::of(&folder) {
@@ -66,6 +66,15 @@ impl TextureCraftApp {
                 self.announce_latest_toast();
             }
         }
+    }
+
+    /// Retry a failed startup marker before choosing and tagging an autosave
+    pub(crate) fn ensure_session_marker(&mut self, folder: &Path) -> std::io::Result<()> {
+        if self.session_recovery_enabled && self.session_marker.is_none() {
+            self.session_marker = Some(SessionMarker::start(folder)?);
+        }
+
+        Ok(())
     }
 
     /// A normal quit: retire this run's marker and those of the interrupted runs whose copies were all answered
@@ -128,13 +137,22 @@ impl AutosaveRecovery {
             return Ok(None);
         }
 
-        let mut offered = copies(folder)?;
         let interrupted: HashSet<&str> = markers.iter().map(SessionMarker::id).collect();
-        offered.retain(|copy| copy.newer && copy.session.as_deref().is_some_and(|id| interrupted.contains(id)));
-
+        let mut offered = recovery_copies(folder, &interrupted)?;
         offered.shrink_to_fit();
         retire_answered(&mut markers, &offered);
-        Ok((!offered.is_empty()).then_some(Self { markers, copies: offered, closed: false, deleting: None, page: 0, focus_row: Some(0), opening: None }))
+
+        let shared_names = shared_names(&offered);
+        Ok((!offered.is_empty()).then_some(Self {
+            markers,
+            copies: offered,
+            shared_names,
+            closed: false,
+            deleting: None,
+            page: 0,
+            focus_row: Some(0),
+            opening: None,
+        }))
     }
 
     fn focus(&mut self, index: usize) {
@@ -149,6 +167,20 @@ impl AutosaveRecovery {
             self.focus(index);
         }
     }
+}
+
+/// Find collisions across all pages once so a row keeps the same name as other copies are answered
+fn shared_names(copies: &[AutosaveCopy]) -> HashSet<String> {
+    let mut seen = HashSet::new();
+    let mut shared = HashSet::new();
+    for copy in copies {
+        let name = project_stem(&copy.name);
+        if !seen.insert(name) && !shared.contains(name) {
+            shared.insert(name.to_owned());
+        }
+    }
+
+    shared
 }
 
 /// Whether the dialog is on screen
@@ -170,6 +202,7 @@ pub(crate) fn escape_taken(app: &TextureCraftApp, ctx: &egui::Context) -> bool {
         || windows.import_resources.is_some()
         || export.ask.is_some()
         || export.pending_drop.is_some()
+        || app.properties_popup.is_some()
         || app.layer_pick_list.is_some()
         || app.picking_color.is_some()
         || app.picking_id_color.is_some()
@@ -177,7 +210,7 @@ pub(crate) fn escape_taken(app: &TextureCraftApp, ctx: &egui::Context) -> bool {
         || crate::generator_point_pick::armed(ctx).is_some()
 }
 
-/// Route Escape before user shortcuts when recovery owns the key.
+/// Route Escape before user shortcuts when recovery owns the key
 pub(crate) fn keys_in(app: &mut TextureCraftApp, input: &mut egui::InputState) {
     if !input.consume_key(egui::Modifiers::NONE, egui::Key::Escape) {
         return;
@@ -194,18 +227,27 @@ pub(crate) fn keys_in(app: &mut TextureCraftApp, input: &mut egui::InputState) {
     }
 }
 
-/// Whether `copy` can be acted on; otherwise says why not
-fn check(app: &mut TextureCraftApp, copy: &AutosaveCopy) -> bool {
-    match is_current_copy(copy) {
-        Ok(true) => return true,
-        Ok(false) => stale(app, copy),
+/// Check a selection and return its live archive version
+pub(crate) fn checked_version(app: &mut TextureCraftApp, copy: &AutosaveCopy, expected: Option<u64>) -> Option<u64> {
+    match current_copy_version(copy) {
+        Ok(Some(version)) if expected.is_none_or(|expected| expected == version) => return Some(version),
+        Ok(_) => {
+            app.toast(trf("{name} has changed since this list was made", &[("name", &project_stem(&copy.name))]), true);
+            if expected.is_some() {
+                // An interrupted open keeps the original row and returns focus to it
+                app.recovery_failed(&copy.path);
+            } else {
+                app.answer_recovery(Path::new(&copy.path));
+                app.announce_latest_toast();
+            }
+        }
         Err(error) => {
             app.toast(trf("Could not read the autosave copy: {error}", &[("error", &error)]), true);
             app.recovery_failed(&copy.path);
         }
     }
 
-    false
+    None
 }
 
 pub(crate) fn show(app: &mut TextureCraftApp, ctx: &egui::Context) {
@@ -260,7 +302,8 @@ pub(crate) fn show(app: &mut TextureCraftApp, ctx: &egui::Context) {
             for (index, copy) in recovery.copies.iter().enumerate().skip(first).take(COPIES_PER_PAGE) {
                 let deleting = recovery.deleting.as_deref() == Some(copy.path.as_str());
                 let opening = recovery.opening.is_some();
-                ui.add_enabled_ui(!opening, |ui| row(ui, index, copy, deleting, focus_row == Some(index), &mut request));
+                let shared_name = recovery.shared_names.contains(project_stem(&copy.name));
+                ui.add_enabled_ui(!opening, |ui| row(ui, index, copy, shared_name, deleting, focus_row == Some(index), &mut request));
                 ui.separator();
             }
         });
@@ -296,7 +339,7 @@ pub(crate) fn show(app: &mut TextureCraftApp, ctx: &egui::Context) {
 }
 
 /// One copy and its buttons; `focus` moves the keyboard to its safest answer
-fn row(ui: &mut Ui, index: usize, copy: &AutosaveCopy, deleting: bool, focus: bool, request: &mut Option<RecoveryRequest>) {
+fn row(ui: &mut Ui, index: usize, copy: &AutosaveCopy, shared_name: bool, deleting: bool, focus: bool, request: &mut Option<RecoveryRequest>) {
     let name = project_stem(&copy.name);
     ui.strong(name);
     ui.label(trf("Autosaved {time}", &[("time", &local_time(&copy.modified))]));
@@ -305,14 +348,15 @@ fn row(ui: &mut Ui, index: usize, copy: &AutosaveCopy, deleting: bool, focus: bo
         None => ui.label(tr("No known saved project")),
     };
 
+    let action_name = if shared_name { &copy.name } else { name };
     ui.horizontal_wrapped(|ui| {
         if deleting {
             ui.label(tr("Delete this copy? This cannot be undone."));
-            if named_button(ui, egui::Button::new(tr("Delete copy")), tr("Delete copy"), name).clicked() {
+            if named_button(ui, egui::Button::new(tr("Delete copy")), tr("Delete copy"), action_name).clicked() {
                 *request = Some(RecoveryRequest::Discard(index));
             }
 
-            let keep = named_button(ui, egui::Button::new(tr("Cancel")), tr("Cancel"), name);
+            let keep = named_button(ui, egui::Button::new(tr("Cancel")), tr("Cancel"), action_name);
             if focus {
                 keep.request_focus();
             }
@@ -324,17 +368,17 @@ fn row(ui: &mut Ui, index: usize, copy: &AutosaveCopy, deleting: bool, focus: bo
         }
 
         let recover = ui.add(primary_button(ui, tr("Recover")));
-        name_button(&recover, tr("Recover"), name);
+        name_button(&recover, tr("Recover"), action_name);
         if focus {
             recover.request_focus();
         }
         if recover.clicked() {
             *request = Some(RecoveryRequest::Recover(index));
         }
-        if named_button(ui, egui::Button::new(tr("Show in folder")), tr("Show in folder"), name).clicked() {
+        if named_button(ui, egui::Button::new(tr("Show in folder")), tr("Show in folder"), action_name).clicked() {
             *request = Some(RecoveryRequest::Show(index));
         }
-        if named_button(ui, egui::Button::new(tr("Discard")), tr("Discard"), name).clicked() {
+        if named_button(ui, egui::Button::new(tr("Discard")), tr("Discard"), action_name).clicked() {
             *request = Some(RecoveryRequest::AskToDiscard(index));
         }
     });
@@ -372,7 +416,7 @@ fn answer(app: &mut TextureCraftApp, request: RecoveryRequest) {
         return;
     }
 
-    if !check(app, &copy) {
+    if checked_version(app, &copy, None).is_none() {
         return;
     }
 
@@ -391,7 +435,7 @@ fn answer(app: &mut TextureCraftApp, request: RecoveryRequest) {
             recovery.focus(index);
         }
         RecoveryRequest::Discard(_) => {
-            if app.run("project.autosave.discard", json!({ "path": copy.path })).is_some() {
+            if app.run("project.autosave.discard", json!({ "path": copy.path, "ifVersion": copy.version })).is_some() {
                 app.answer_recovery(Path::new(&copy.path));
             } else {
                 app.recovery_failed(&copy.path);
@@ -399,13 +443,6 @@ fn answer(app: &mut TextureCraftApp, request: RecoveryRequest) {
         }
         RecoveryRequest::Keep => {}
     }
-}
-
-/// A copy this run's autosave replaced since the list was made
-fn stale(app: &mut TextureCraftApp, copy: &AutosaveCopy) {
-    app.answer_recovery(Path::new(&copy.path));
-    app.toast(trf("{name} has changed since this list was made", &[("name", &project_stem(&copy.name))]), true);
-    app.announce_latest_toast();
 }
 
 /// Open the copy Recover was pressed for, now that the dialog has said so
@@ -418,8 +455,8 @@ fn open_copy(app: &mut TextureCraftApp) {
     // Return to this row if the unsaved-changes question is canceled
     recovery.focus(index);
 
-    if check(app, &copy) {
-        crate::windows::open_path(app, &copy.path);
+    if let Some(version) = checked_version(app, &copy, None) {
+        crate::windows::recover_path(app, copy, version);
     }
 }
 

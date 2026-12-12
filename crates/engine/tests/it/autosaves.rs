@@ -201,3 +201,30 @@ fn the_copies_are_listed_and_discarded_with_no_project_open() {
     assert!(!copy.exists());
     std::fs::remove_dir_all(&folder).unwrap();
 }
+
+#[test]
+fn discard_waits_for_a_writer_to_release_its_copy() {
+    use texturecraft_engine::copy_claim::CopyClaim;
+
+    let folder = tempfile::tempdir().unwrap();
+    let copy = folder.path().join("paint.tcraft");
+    let record = copy.with_extension("origin.json");
+    std::fs::write(&copy, b"current autosave").unwrap();
+    record_origin(&copy, None, Some("abc")).unwrap();
+    let mut app = Session::closed().unwrap();
+    app.autosave_dir = Some(folder.path().to_path_buf());
+    let params = json!({"path": copy});
+    let claim = CopyClaim::take(&copy).unwrap().unwrap();
+
+    let error = execute(&mut app, "project.autosave.discard", &params).unwrap_err();
+
+    assert!(error.to_string().contains("try again"), "{error}");
+    assert_eq!(std::fs::read(&copy).unwrap(), b"current autosave");
+    assert!(record.is_file());
+
+    drop(claim);
+    execute(&mut app, "project.autosave.discard", &params).unwrap();
+
+    assert!(!copy.exists() && !record.exists(), "a retry removes both files");
+    assert!(CopyClaim::take(&copy).unwrap().is_some(), "discard releases the name");
+}

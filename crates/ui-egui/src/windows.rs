@@ -195,10 +195,18 @@ fn unsaved(app: &mut TextureCraftApp, ctx: &egui::Context) {
         Some(false) => {
             // Keep the current document dirty until its replacement opens successfully
             #[cfg(not(target_arch = "wasm32"))]
-            if let Unsaved::Open(path) = pending {
-                app.ui.windows.unsaved = None;
-                open_project(app, &path);
-                return;
+            match pending {
+                Unsaved::Open(ref path) => {
+                    app.ui.windows.unsaved = None;
+                    open_project(app, path);
+                    return;
+                }
+                Unsaved::Recover { ref copy, version } => {
+                    app.ui.windows.unsaved = None;
+                    finish_recovery_open(app, copy, version);
+                    return;
+                }
+                _ => {}
             }
 
             app.session.modified = false;
@@ -223,6 +231,8 @@ fn unsaved(app: &mut TextureCraftApp, ctx: &egui::Context) {
         }
         #[cfg(not(target_arch = "wasm32"))]
         Unsaved::Open(path) => open_project(app, &path),
+        #[cfg(not(target_arch = "wasm32"))]
+        Unsaved::Recover { copy, version } => finish_recovery_open(app, &copy, version),
         Unsaved::Load(name, bytes) => crate::web_files::load(app, &name, std::sync::Arc::unwrap_or_clone(bytes)),
     }
 }
@@ -777,6 +787,24 @@ pub fn open_path(app: &mut TextureCraftApp, path: &str) {
     }
 
     open_project(app, path);
+}
+
+/// Open a checked recovery selection, or keep it for revalidation after the save prompt
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn recover_path(app: &mut TextureCraftApp, copy: texturecraft_engine::autosave_cmds::AutosaveCopy, version: u64) {
+    let copy = std::sync::Arc::new(copy);
+    if ask_to_save(app, crate::state::Unsaved::Recover { copy: std::sync::Arc::clone(&copy), version }) {
+        return;
+    }
+
+    open_project(app, &copy.path);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn finish_recovery_open(app: &mut TextureCraftApp, copy: &texturecraft_engine::autosave_cmds::AutosaveCopy, version: u64) {
+    if crate::autosave_recovery::checked_version(app, copy, Some(version)).is_some() {
+        open_project(app, &copy.path);
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
