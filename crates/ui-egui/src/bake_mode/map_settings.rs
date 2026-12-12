@@ -198,24 +198,17 @@ fn curvature(sheet: &mut PropertySheet<'_>, settings: &mut CurvatureSettings, fi
 fn position(sheet: &mut PropertySheet<'_>, settings: &mut PositionSettings, fields: &mut BakeFields<'_>) {
     // Axis selection applies only in One Axis mode
     let mut one_axis = settings.axis != PositionAxis::All;
-    let mixed = fields.is_mixed("axis", settings.axis);
-    let picked_mode = choice(sheet, tr("Mode"), &mut one_axis, &[(false, tr("All Axis")), (true, tr("One Axis"))], mixed);
-    if one_axis && settings.axis == PositionAxis::All {
-        settings.axis = PositionAxis::X;
-    } else if !one_axis {
-        settings.axis = PositionAxis::All;
-    }
-    if picked_mode {
-        fields.set("axis", settings.axis);
+    let all = json!(PositionAxis::All);
+    let mixed_mode = fields.any_other("axis", |axis| (axis != &all) != one_axis);
+    if choice(sheet, tr("Mode"), &mut one_axis, &[(false, tr("All Axis")), (true, tr("One Axis"))], mixed_mode) {
+        fields.set_position_mode(one_axis);
     }
     dependent(sheet, one_axis, |sheet| {
-        let mut axis = if one_axis { settings.axis } else { PositionAxis::X };
-        let picked_axis = choice(sheet, tr("Axis"), &mut axis, &[(PositionAxis::X, "X"), (PositionAxis::Y, "Y"), (PositionAxis::Z, "Z")], mixed);
-        if one_axis {
+        let mut axis = if settings.axis == PositionAxis::All { PositionAxis::X } else { settings.axis };
+        let mixed_axis = fields.is_mixed("axis", axis);
+        if choice(sheet, tr("Axis"), &mut axis, &[(PositionAxis::X, "X"), (PositionAxis::Y, "Y"), (PositionAxis::Z, "Z")], mixed_axis) {
             settings.axis = axis;
-            if picked_axis {
-                fields.set("axis", axis);
-            }
+            fields.set("axis", axis);
         }
     });
     fields.choice(

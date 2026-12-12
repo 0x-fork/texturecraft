@@ -334,7 +334,11 @@ impl PropertySheet<'_> {
         let shown = if decimals > SHORT_DECIMALS && shown.contains('.') { shown.trim_end_matches('0').trim_end_matches('.').to_owned() } else { shown };
         let width = self.text_width(&shown, semibold(TEXT_SIZE)).max(super::VALUE_MIN_WIDTH);
         let value_text = ValueText { label: &label, right: self.right, width, center_y: line.top() + LABEL_CENTER, shown: &shown, suffix: "" };
-        let typed = self.value_text_field(id, value_text, *value, &range, decimals, accept_current);
+        let round_edit = |edited: f32| {
+            let scale = 10_f32.powi(decimals as i32);
+            ((edited * scale).round() / scale).clamp(*range.start(), *range.end())
+        };
+        let typed = self.value_text_field(id, value_text, *value, &range, decimals, accept_current, round_edit);
 
         let track_line = self.take(TRACK_LINE);
         let center_y = track_line.top() + TRACK_CENTER;
@@ -342,6 +346,9 @@ impl PropertySheet<'_> {
         let dragged = self.track(id, label, &track, value, &range);
         self.drawn(center_y + KNOB_RADIUS);
         self.space(STACK_ROW_AIR);
+        if dragged.is_some() {
+            *value = round_edit(*value);
+        }
         Self::apply_typed(value, typed, dragged)
     }
 

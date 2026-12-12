@@ -290,7 +290,7 @@ impl PropertySheet<'_> {
     ) -> Option<f32> {
         self.measure_value(shown);
         let width = self.used.value_width.max(super::VALUE_MIN_WIDTH);
-        self.value_text_field(id, ValueText { label, right: self.right, width, center_y, shown, suffix }, value, range, decimals, false)
+        self.value_text_field(id, ValueText { label, right: self.right, width, center_y, shown, suffix }, value, range, decimals, false, std::convert::identity)
     }
 
     /// [`Self::value_field`] ending at `right`, `width` wide, outside the panel's value column
@@ -308,7 +308,7 @@ impl PropertySheet<'_> {
         suffix: &str,
     ) -> Option<f32> {
         let shown = shown_value(value, decimals, suffix);
-        self.value_text_field(id, ValueText { label: &label, right, width, center_y, shown: &shown, suffix }, value, range, decimals, false)
+        self.value_text_field(id, ValueText { label: &label, right, width, center_y, shown: &shown, suffix }, value, range, decimals, false, std::convert::identity)
     }
 
     /// A value drawn as `text.shown` that turns into a field when clicked; returns the typed value (its `text.suffix` and a leading "×" or "x" allowed), kept in `range`
@@ -320,6 +320,7 @@ impl PropertySheet<'_> {
         range: &RangeInclusive<f32>,
         decimals: usize,
         accept_current: bool,
+        finish_edit: impl FnOnce(f32) -> f32,
     ) -> Option<f32> {
         let ValueText { label, right, width, center_y, shown, suffix } = value_text;
         let rect = Rect::from_min_max(pos2(right - width, center_y - ROW_HIT_HALF_HEIGHT), pos2(right, center_y + ROW_HIT_HALF_HEIGHT));
@@ -362,13 +363,13 @@ impl PropertySheet<'_> {
         // Confirming a mixed value with Enter applies it to the other selected items
         let confirmed = accept_current
             && self.ui.input(|input| input.raw.events.iter().any(|event| matches!(event, egui::Event::Key { key: egui::Key::Enter, pressed: true, .. })));
-        if !confirmed && (untouched || typed_text == seeded()) {
-            return None;
+        if untouched || typed_text == seeded() {
+            return confirmed.then_some(value);
         }
 
         let typed: f32 = typed_text.trim_end_matches(suffix).trim_start_matches(['×', 'x']).trim().parse().ok()?;
 
-        typed.is_finite().then(|| kept_in(typed, range)).filter(|kept| accept_current || *kept != value)
+        typed.is_finite().then(|| kept_in(typed, range)).filter(|kept| accept_current || *kept != value).map(finish_edit)
     }
 }
 

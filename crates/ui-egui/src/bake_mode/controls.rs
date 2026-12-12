@@ -44,12 +44,7 @@ pub(super) fn number(
     decimals: usize,
     accept_current: bool,
 ) -> bool {
-    if sheet.slider_above(label, value, range.clone(), decimals, accept_current).is_some() {
-        let scale = 10_f32.powi(decimals as i32);
-        *value = ((*value * scale).round() / scale).clamp(*range.start(), *range.end());
-        return true;
-    }
-    false
+    sheet.slider_above(label, value, range, decimals, accept_current).is_some()
 }
 
 /// A slider of whole numbers

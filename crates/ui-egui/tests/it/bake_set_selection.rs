@@ -188,3 +188,56 @@ fn disabling_relative_curvature_radius_preserves_the_radii_that_fit() {
     }
     assert_eq!(settings(&harness), expected);
 }
+
+#[test]
+fn choosing_one_axis_preserves_existing_axes_and_assigns_x_to_all_axis_sets() {
+    use texturecraft_engine::core::PositionAxis::{All, X, Y, Z};
+
+    let mut harness = four_sets();
+    for (set, axis) in harness.state_mut().session.doc.project.texture_sets.iter_mut().zip([Y, All, Z, All]) {
+        set.bake.maps.position.parameters.axis = axis;
+    }
+    select(&mut harness, 0, Modifiers::NONE);
+    select(&mut harness, 2, Modifiers::SHIFT);
+    click(&mut harness, Role::Button, "Position");
+    let axes = |h: &Harness<'_, TextureCraftApp>| settings(h).into_iter().map(|s| s.maps.position.parameters.axis).collect::<Vec<_>>();
+
+    click(&mut harness, Role::ComboBox, "Mode");
+    click(&mut harness, Role::ListBoxOption, "One Axis");
+    assert_eq!(axes(&harness), [Y, X, Z, All]);
+
+    click(&mut harness, Role::ComboBox, "Mode");
+    click(&mut harness, Role::ListBoxOption, "One Axis");
+    assert_eq!(axes(&harness), [Y, X, Z, All]);
+
+    click(&mut harness, Role::ComboBox, "Axis");
+    click(&mut harness, Role::ListBoxOption, "Z");
+    assert_eq!(axes(&harness), [Z, Z, Z, All]);
+
+    click(&mut harness, Role::ComboBox, "Mode");
+    click(&mut harness, Role::ListBoxOption, "All Axis");
+    assert_eq!(axes(&harness), [All; 4]);
+}
+
+#[test]
+fn confirming_a_mixed_rounded_slider_preserves_the_active_value_and_rounds_edits() {
+    let mut harness = four_sets();
+    for (set, spread) in harness.state_mut().session.doc.project.texture_sets.iter_mut().zip([30.0, 20.0, 12.4, 17.0]) {
+        set.bake.maps.ao.parameters.rays.spread = spread;
+    }
+    select(&mut harness, 0, Modifiers::NONE);
+    select(&mut harness, 2, Modifiers::SHIFT);
+    click(&mut harness, Role::Button, "Ambient Occlusion");
+    let spreads = |h: &Harness<'_, TextureCraftApp>| settings(h).into_iter().map(|s| s.maps.ao.parameters.rays.spread).collect::<Vec<_>>();
+
+    click(&mut harness, Role::Label, "Spread Angle value");
+    harness.key_press(Key::Enter);
+    harness.run_steps(3);
+    assert_eq!(spreads(&harness), [12.4, 12.4, 12.4, 17.0]);
+
+    click(&mut harness, Role::Label, "Spread Angle value");
+    harness.event(Event::Text("23.6".into()));
+    harness.key_press(Key::Enter);
+    harness.run_steps(3);
+    assert_eq!(spreads(&harness), [24.0, 24.0, 24.0, 17.0]);
+}

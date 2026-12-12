@@ -12,6 +12,7 @@ use super::controls;
 pub(super) struct BakeSettingEdits {
     others: Vec<Value>,
     patch: Map<String, Value>,
+    pub(super) position_one_axis: Option<bool>,
 }
 
 impl BakeSettingEdits {
@@ -23,7 +24,7 @@ impl BakeSettingEdits {
             .filter_map(|index| session.doc.project.texture_sets.get(index))
             .map(|texture_set| json!(texture_set.bake))
             .collect();
-        Self { others, patch: Map::new() }
+        Self { others, patch: Map::new(), position_one_axis: None }
     }
 
     pub(super) fn fields(&mut self, prefix: String) -> BakeFields<'_> {
@@ -31,7 +32,7 @@ impl BakeSettingEdits {
     }
 
     pub(super) fn has_edits(&self) -> bool {
-        !self.patch.is_empty()
+        !self.patch.is_empty() || self.position_one_axis.is_some()
     }
 
     pub(super) fn apply(self, patch: &mut Value) {
@@ -62,12 +63,20 @@ impl BakeFields<'_> {
         }
 
         let value = json!(value);
+        self.any_other(field, |other| other != &value)
+    }
+
+    pub(super) fn any_other(&self, field: &str, differs: impl Fn(&Value) -> bool) -> bool {
         let path = self.path(field).fold(String::new(), |mut path, name| {
             path.push('/');
             path.push_str(name);
             path
         });
-        self.edits.others.iter().any(|other| other.pointer(&path) != Some(&value))
+        self.edits.others.iter().any(|other| other.pointer(&path).is_none_or(&differs))
+    }
+
+    pub(super) fn set_position_mode(&mut self, one_axis: bool) {
+        self.edits.position_one_axis = Some(one_axis);
     }
 
     /// Explicitly applying the same value still needs a patch when another selected set differs

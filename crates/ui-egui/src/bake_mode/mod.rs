@@ -313,6 +313,7 @@ fn edit_settings(
     let Some(merge) = crate::widgets::press_edit(ui, ui.make_persistent_id((scroll_id, "press")), changed) else { return false };
 
     let mut patch = settings_patch(&before, &settings);
+    let position_one_axis = edits.position_one_axis;
     edits.apply(&mut patch);
     if let (Some(fields), Some(Value::Object(explicit))) = (patch.as_object_mut(), explicit) {
         fields.extend(explicit);
@@ -320,7 +321,11 @@ fn edit_settings(
 
     let exact = range.is_some();
     let targets = range.map_or(texture_sets, |range| json!(range.collect::<Vec<_>>()));
-    app.run("bake.settings", json!({ "ts": targets, "exactTargets": exact, "patch": patch, "merge": merge })).is_some()
+    let mut params = json!({ "ts": targets, "exactTargets": exact, "patch": patch, "merge": merge });
+    if let Some(one_axis) = position_one_axis {
+        params["positionOneAxis"] = json!(one_axis);
+    }
+    app.run("bake.settings", params).is_some()
 }
 
 /// What the 3D view shows while a bake runs: the newest finished map, one finished map or the material

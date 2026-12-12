@@ -221,6 +221,8 @@ when combined, `patch` follows `model`, then the flat command parameters apply. 
 still targets the active set. Pass `exactTargets: true` to `bake.settings` to edit the named sets
 without updating their sync partners or changing group membership. When such a patch changes ray
 or curvature distance units, it clamps an omitted distance per set if it exceeds the new limit.
+For Position, `positionOneAxis: true` keeps each set's existing single axis and switches an
+All Axis set to X. Passing `false` switches each target to All Axis.
 Settings passed to `bake.run` follow the default sync rules, while only the requested texture
 sets bake. The settings and baked maps share one undo step.
 
