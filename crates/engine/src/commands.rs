@@ -32,6 +32,8 @@ impl CommandSpec {
     /// open project (the menu asks to save first).
     pub fn bindable(&self) -> bool {
         const NOT_FROM_A_KEY: &[&str] = &[
+            // The menu can prompt for a replacement path when there is no source mesh.
+            "file.reimportMesh",
             "project.inspect",
             "project.templates",
             "project.new",

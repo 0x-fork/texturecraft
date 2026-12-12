@@ -47,7 +47,7 @@ pub const CATALOG: &[Item] = &[
     it("File", "Close", "file.close", Some(texturecraft_engine::file_cmds::close_shortcut(cfg!(target_os = "macos")))),
     sep("File"),
     it("File", "Save", "file.save", Some("Ctrl+S")),
-    it("File", "Save As", "file.saveAs", Some("Ctrl+Shift+S")),
+    it("File", "Save As", "file.saveAs", None),
     sub("File", "More Save Options", "Save As Template", "ui.saveAsTemplate", None),
     sub("File", "More Save Options", "Save and Reduce File Size", "ui.saveReduced", None),
     sub("File", "More Save Options", "Save As Copy", "file.saveCopy", None),
@@ -57,11 +57,11 @@ pub const CATALOG: &[Item] = &[
     it("File", "Export Textures", "ui.export", Some("Ctrl+Shift+E")),
     it("File", "Export Mesh", "file.exportMesh", None),
     sep("File"),
-    it("File", "Quit", "ui.quit", Some("Ctrl+Q")),
+    it("File", "Quit", "ui.quit", Some(crate::keymap::quit_shortcut(cfg!(target_os = "macos")))),
     it("Edit", "Undo", "edit.undo", Some("Ctrl+Z")),
     it("Edit", "Redo", "edit.redo", Some("Ctrl+Y")),
     it("Edit", "Project Configuration", "ui.projectConfig", None),
-    it("Edit", "Reimport Mesh", "file.reimportMesh", Some("Ctrl+Shift+R")),
+    it("Edit", "Reimport Mesh", "file.reimportMesh", None),
     it("Edit", "Settings", "ui.settings", None),
     it("Mode", "Bake Mesh Maps", "ui.mode.bake", Some("F8")),
     it("Mode", "Painting", "ui.mode.paint", Some("F9")),
@@ -99,9 +99,9 @@ pub const CATALOG: &[Item] = &[
     sep("Viewport"),
     it("Viewport", "Show Entire Mesh/Path", "viewport.frame", Some("F")),
     sep("Viewport"),
-    it("Viewport", "Enable Quick Mask", "viewport.quickMask", Some("Y")),
-    it("Viewport", "Edit Quick Mask", "viewport.quickMask.edit", Some("U")),
-    it("Viewport", "Invert Quick Mask", "viewport.quickMask.invert", Some("Ctrl+Shift+I")),
+    it("Viewport", "Enable Quick Mask", "viewport.quickMask", None),
+    it("Viewport", "Edit Quick Mask", "viewport.quickMask.edit", None),
+    it("Viewport", "Invert Quick Mask", "viewport.quickMask.invert", Some("I")),
     it("Help", "Release Notes", "ui.help.releaseNotes", None),
     it("Help", "Documentation", "ui.help.docs", None),
     it("Help", "Shortcuts List", "ui.help.shortcuts", None),
@@ -159,11 +159,17 @@ pub fn enabled(app: &TextureCraftApp, id: &str) -> bool {
         return false;
     }
 
+    if id == "ui.manipulator.toggle" {
+        return app.session.project_open && app.ui.mode == Mode::Painting;
+    }
+    if id.starts_with("ui.manipulator.") {
+        return crate::frame_gizmo::warp_toolbar::WarpTarget::of(app).is_some();
+    }
     if id == "ui.soloTextureSet" {
         return app.session.project_open && app.session.doc.project.texture_sets.len() > 1;
     }
 
-    if matches!(id, "ui.toggleSymmetry" | "ui.toggleLazy") {
+    if matches!(id, "ui.toggleSymmetry" | "ui.toggleLazy" | "ui.brush.smaller" | "ui.brush.larger") {
         return app.session.project_open && app.ui.mode == Mode::Painting;
     }
 
@@ -204,7 +210,10 @@ pub fn enabled(app: &TextureCraftApp, id: &str) -> bool {
     }
 
     // Scripts may pick any tool, but the shelf and its shortcuts offer only those that can act
-    let tool = id.strip_prefix("tool.").and_then(|tool_id| Tool::ALL.into_iter().find(|tool| tool.id() == tool_id));
+    let tool = match id {
+        "tool.clone.relative" | "tool.clone.absolute" => Some(Tool::Clone),
+        _ => id.strip_prefix("tool.").and_then(|tool_id| Tool::ALL.into_iter().find(|tool| tool.id() == tool_id)),
+    };
     if tool.is_some_and(|tool| !app.session.tool_usable(tool)) {
         return false;
     }
@@ -255,10 +264,27 @@ pub fn invoke(app: &mut TextureCraftApp, ctx: &egui::Context, id: &str) {
         "ui.soloTextureSet" => {
             app.run("textureSet.visibility", serde_json::json!({"mode":"solo"}));
         }
+        "ui.manipulator.toggle" => {
+            let show = !app.session.doc.project.display.projection_gizmos;
+            app.run("display.set", serde_json::json!({"projectionGizmos": show}));
+        }
+        "ui.selectAllLayers" => {
+            let pass = ctx.cumulative_pass_nr();
+            ctx.data_mut(|data| data.insert_temp(crate::dock::select_all_request(), pass));
+        }
+        // The viewport reads the resolved key for the duration of the hold.
+        "ui.pickLayer" => {}
+        key if key.starts_with("ui.manipulator.") => app.ui.warp_toolbar.shortcut(key),
         "ui.toggleSymmetry" => crate::symmetry::toggle_brush(app),
         "ui.toggleLazy" => {
             let lazy = crate::toolbar::toggled_lazy_distance(app.session.tool.brush.lazy);
             app.run("tool.brush", serde_json::json!({ "lazy": lazy }));
+        }
+        "ui.brush.smaller" | "ui.brush.larger" => {
+            const STEP: f32 = 1.15;
+            let scale = if id == "ui.brush.larger" { STEP } else { 1.0 / STEP };
+            let size = (app.session.tool.brush.size * scale).clamp(MIN_BRUSH_SIZE, MAX_BRUSH_SIZE);
+            app.run("tool.brush", serde_json::json!({"size": size * 100.0 / MAX_BRUSH_SIZE}));
         }
         "ui.mode.bake" => app.ui.mode = Mode::Baking,
         "ui.mode.paint" => app.ui.mode = Mode::Painting,
@@ -572,15 +598,6 @@ pub fn shortcuts(app: &mut TextureCraftApp, ctx: &egui::Context) {
             if !input.events.contains(&copy) {
                 input.events.push(copy);
             }
-        }
-
-        // [ and ] shrink and grow the brush by this factor per press
-        const BRACKET_SIZE_STEP: f32 = 1.15;
-        let size_down = input.consume_key(Modifiers::NONE, Key::OpenBracket);
-        let size_up = input.consume_key(Modifiers::NONE, Key::CloseBracket);
-        if app.ui.mode == Mode::Painting && (size_down || size_up) {
-            let scale = if size_up { BRACKET_SIZE_STEP } else { 1.0 / BRACKET_SIZE_STEP };
-            app.session.tool.brush.size = (app.session.tool.brush.size * scale).clamp(MIN_BRUSH_SIZE, MAX_BRUSH_SIZE);
         }
 
         let export = &app.ui.export;

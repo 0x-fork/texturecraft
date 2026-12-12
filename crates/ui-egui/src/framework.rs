@@ -78,9 +78,8 @@ pub(crate) fn host() -> Arc<Host> {
     )
 }
 
-/// TextureCraft's own shortcut table keeps the keys the framework binds by default: Ctrl+Q is `ui.quit`, F6 is
-/// `camera.orthographic` (and Shift+F6 stays free for it), so the framework's quit and pane moves are unbound, as is
-/// Shift+Tab's panels toggle except tools (TextureCraft has one Hide UI, on Tab).
+/// TextureCraft's keymap owns Quit and uses F6 for the orthographic camera. Unbind the framework's quit,
+/// pane switching and Shift+Tab panel toggle. TextureCraft uses Tab for Hide UI.
 /// Overrides are keyed by command id, which the command sets give.
 fn command_overrides() -> Arc<Overrides> {
     static OVERRIDES: OnceLock<Arc<Overrides>> = OnceLock::new();

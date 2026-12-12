@@ -66,6 +66,9 @@ fn greater_and_less_select_the_next_and_previous_camera() {
     assert_ne!(first, second);
     h.run_steps(2);
 
+    h.state_mut().ui.keymap.insert("camera.next".into(), "Shift+Period".into());
+    h.state_mut().ui.keymap.insert("camera.previous".into(), "Shift+Comma".into());
+    h.run_steps(2);
     // The last saved camera is shown: the next one is the first
     press(&mut h, Key::Period, Modifiers::SHIFT);
     let angles = |h: &Harness<'_, TextureCraftApp>| (h.state().session.camera.yaw, h.state().session.camera.pitch);
@@ -131,7 +134,8 @@ fn the_standalone_shortcut_editor_lists_the_reference_keys() {
 
     assert_eq!(reply["ok"], true);
     assert!(harness.query_by_label("Toggle transform handles").is_some());
-    assert!(harness.get_by_role_and_label(Role::Button, "Q").accesskit_node().is_disabled());
+    assert!(!harness.get_by_role_and_label(Role::Button, "Q").accesskit_node().is_disabled());
+    assert!(harness.get_by_role_and_label(Role::Button, "Shift+V").accesskit_node().is_disabled());
 }
 
 #[test]

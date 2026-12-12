@@ -218,7 +218,7 @@ impl Session {
     }
 
     /// Set up a stroke and use `first_uv` as the Clone tool's destination anchor.
-    fn start_stroke(&mut self, viewport: Vec2, uv_mode: bool, first_uv: Option<Vec2>, allow_device: bool) -> Result<()> {
+    fn start_stroke(&mut self, viewport: Vec2, uv_mode: bool, first_uv: Option<Vec2>, ignore_stencil: bool) -> Result<()> {
         // Texture size a stroke paints at before the texture set has a cache
         const FALLBACK_TEXTURE_SIZE: (u32, u32) = (1024, 1024);
 
@@ -259,7 +259,7 @@ impl Session {
         let composite_pickup = matches!(target, Some(PaintTarget::Layer(_))) && pickup.is_some() && layer_source.is_none() && smudge_target.is_none();
 
         // Defer CPU pickup tiles until the stroke actually uses the CPU
-        let device_pickup = matches!(tool, Tool::Smudge | Tool::Clone) && allow_device && self.brush_device.is_some();
+        let device_pickup = matches!(tool, Tool::Smudge | Tool::Clone) && self.brush_device.is_some();
         if composite_pickup && self.solo.is_none() && !device_pickup {
             // Resolve pending set tiles only when the GPU refuses the pickup snapshot
             self.update();
@@ -272,7 +272,8 @@ impl Session {
         };
 
         // The 2D view doesn't show the stencil, so there it shapes only the Projection tool
-        let stencil = if !quick_mask && tool.uses_stencil() && (tool == Tool::Projection || !uv_mode) { self.capture_stencil(viewport) } else { None };
+        let stencil =
+            if !ignore_stencil && !quick_mask && tool.uses_stencil() && (tool == Tool::Projection || !uv_mode) { self.capture_stencil(viewport) } else { None };
         let problem = if !erase && values.is_empty() && matches!(target, Some(PaintTarget::Layer(_))) {
             Some("no channel enabled to paint: enable channels in the tool's material")
         } else if tool == Tool::Projection && !quick_mask && stencil.is_none() && !uv_mode {
@@ -395,7 +396,7 @@ impl Session {
         let gpu_tool = matches!(tool, Tool::Paint | Tool::Eraser | Tool::Projection | Tool::Path | Tool::Clone | Tool::Smudge);
 
         // Read carried channels back together after the device finishes cloning or smudging
-        let pickup = canvas.pickup.as_ref().filter(|_| allow_device && self.brush_device.is_some());
+        let pickup = canvas.pickup.as_ref().filter(|_| self.brush_device.is_some());
         let clone = pickup.and_then(Pickup::clone_source);
         let smudge = pickup.filter(|_| clone.is_none()).and_then(Pickup::smudge_source);
 
@@ -403,8 +404,7 @@ impl Session {
         let mut channel_alphas = smudge.as_ref().is_some_and(|source| source.coverage.is_some());
 
         // Only the owner surface supplies the stencil sample on shared UVs
-        let device = if allow_device
-            && gpu_tool
+        let device = if gpu_tool
             && (canvas.pickup.is_none() || clone.is_some() || smudge.is_some())
             && let Some(backend) = &self.brush_device
             && let Some(cache) = self.caches.get(ts)
@@ -617,6 +617,12 @@ impl Session {
     /// Start a stroke at `screen` (viewport pixels). Returns false when the cursor misses the
     /// mesh (the stroke starts anyway and resumes when the cursor enters the mesh).
     pub fn begin_stroke(&mut self, screen: Vec2, viewport: Vec2, pressure: f32) -> Result<bool> {
+        self.begin_brush_stroke(screen, viewport, pressure, false)
+    }
+
+    /// A stencil bypass lasts for one stroke. Projection still needs its source image.
+    pub fn begin_brush_stroke(&mut self, screen: Vec2, viewport: Vec2, pressure: f32, ignore_stencil: bool) -> Result<bool> {
+        let ignore_stencil = ignore_stencil && self.tool.tool != Tool::Projection;
         self.prepare_stroke_start()?;
         match self.tool.tool {
             Tool::PolygonFill => return self.polygon_fill(screen, viewport).map(|_| true),
@@ -625,7 +631,7 @@ impl Session {
             _ => {}
         }
         let first_uv = if self.tool.tool == Tool::Clone { self.pick(screen, viewport).map(|h| h.uv) } else { None };
-        self.start_stroke(viewport, false, first_uv, true)?;
+        self.start_stroke(viewport, false, first_uv, ignore_stencil)?;
         Ok(self.continue_stroke(screen, pressure))
     }
 
@@ -638,7 +644,7 @@ impl Session {
             _ => {}
         }
 
-        self.start_stroke(self.viewport, true, Some(uv), true)?;
+        self.start_stroke(self.viewport, true, Some(uv), false)?;
         self.continue_stroke_uv(uv, pressure);
         Ok(())
     }
@@ -1218,7 +1224,7 @@ impl Session {
         self.prepare_stroke_start()?;
 
         // Surface samples may be hidden from the camera
-        self.start_stroke(viewport, false, None, true)?;
+        self.start_stroke(viewport, false, None, false)?;
         let mut stamp_count = 0usize;
         for sample in samples {
             match sample {

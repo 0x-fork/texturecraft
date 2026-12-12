@@ -484,7 +484,12 @@ pub fn tool_shelf(app: &mut TextureCraftApp, ui: &mut egui::Ui) {
             if !tools.is_empty() {
                 for &tool in tools {
                     let command = format!("tool.{}", tool.id());
-                    let hint = tip(&app.ui.keymap, tr(tool.label()), &command);
+                    let shortcut = match tool {
+                        Tool::Clone if app.session.tool.clone_aligned => "tool.clone.relative",
+                        Tool::Clone => "tool.clone.absolute",
+                        _ => &command,
+                    };
+                    let hint = tip(&app.ui.keymap, tr(tool.label()), shortcut);
                     let (usable, selected) = match app.ui.mode {
                         // In bake mode Paint is the cage or skew brush while one of them is being painted
                         Mode::Baking => {

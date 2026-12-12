@@ -125,16 +125,14 @@ pub(crate) fn finish_hidden_effect_rename(app: &mut TextureCraftApp) {
     }
 }
 
-/// Ctrl+A (Cmd+A on macOS) with the pointer over the Layers panel selects every row shown in the
-/// active texture set (folder rows and the layers of open folders). A focused text field (a
-/// rename, a number field) keeps the key for itself, and the key is left alone over other panels.
+pub(crate) fn select_all_request() -> egui::Id {
+    egui::Id::unique("select_all_layers")
+}
+
+/// A user-assigned key selects only the shown rows in the panel under the pointer.
 fn select_all_layers(app: &mut TextureCraftApp, ui: &Ui) {
     let ctx = ui.ctx();
-    if crate::framework::widget_has_keyboard(ctx) || !ui.ui_contains_pointer() {
-        return;
-    }
-
-    if ctx.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::A)) {
+    if ui.ui_contains_pointer() && ctx.data_mut(|data| data.remove_temp::<u64>(select_all_request())) == Some(ctx.cumulative_pass_nr()) {
         app.run("layer.select", json!({"all": true}));
     }
 }

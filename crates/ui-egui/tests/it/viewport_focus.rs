@@ -142,6 +142,11 @@ fn shortcuts_run_with_a_view_focused() {
 
         h.hover_at(row);
         h.run_steps(1);
+        let selected = h.state().session.selected_layers();
+        press(&mut h, Modifiers::COMMAND, Key::A);
+        assert_eq!(h.state().session.selected_layers(), selected, "Select all layers has no default shortcut");
+        h.state_mut().ui.keymap.insert("ui.selectAllLayers".into(), "Ctrl+A".into());
+        h.run_steps(2);
         press(&mut h, Modifiers::COMMAND, Key::A);
         let session = &h.state().session;
         let every_row = texturecraft_engine::layer_selection::stack_rows(&session.doc.project, 0, true);

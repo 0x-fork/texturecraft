@@ -73,7 +73,7 @@ fn the_left_column_switches_between_the_three_pages() {
 
     click(&mut h, "Shortcuts");
     assert_eq!(page(&h), Some(SettingsPage::Shortcuts));
-    assert!(h.query_by_label("Actions").is_some());
+    assert!(h.query_by_label("ACTIONS").is_some());
     assert!(h.query_by_label("INTERFACE OPTIONS").is_none());
 
     click(&mut h, "Libraries");
@@ -507,7 +507,7 @@ fn the_shortcuts_page_has_the_three_sections_and_reset_all_to_default() {
     let mut h = harness(texturecraft_engine::sample_session(128, 32).unwrap());
     open_settings(&mut h);
     click(&mut h, "Shortcuts");
-    for text in ["Actions", "Mouse shortcuts", "Modifiers shortcuts"] {
+    for text in ["ACTIONS", "MOUSE SHORTCUTS", "MODIFIERS SHORTCUTS"] {
         assert!(h.query_by_label(text).is_some(), "{text} is a section");
     }
 

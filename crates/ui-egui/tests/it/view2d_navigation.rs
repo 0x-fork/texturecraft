@@ -341,3 +341,14 @@ fn f_in_baking_mode_resets_the_2d_view_that_baking_draws() {
     let ui = &harness.state().ui;
     assert_eq!((ui.uv_zoom, ui.uv_pan, ui.uv_rotation), (1.0, [0.0, 0.0], 0.0));
 }
+
+#[test]
+fn on_mac_middle_drag_zooms_instead_of_panning() {
+    let (mut harness, view) = app();
+    harness.ctx.set_os(egui::os::OperatingSystem::Mac);
+    let before = painted(&harness);
+    drag(&mut harness, PointerButton::Middle, Modifiers::NONE, start(view), egui::vec2(35.0, 20.0));
+    let ui = &harness.state().ui;
+    assert_ne!(ui.uv_zoom, 1.0);
+    assert_eq!((ui.uv_pan, painted(&harness)), ([0.0, 0.0], before));
+}

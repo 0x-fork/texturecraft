@@ -123,7 +123,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "effect.moveUp",
             "Move effect up",
             ["Layers"],
-            Some("Alt+Up"),
+            None,
             "{effect?: the selected effect} — one place up its stack (applied later)",
             has_layer,
             |s, p| step_effect(s, p, EffectStep::Up)
@@ -132,7 +132,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "effect.moveDown",
             "Move effect down",
             ["Layers"],
-            Some("Alt+Down"),
+            None,
             "{effect?: the selected effect} — one place down its stack (applied earlier)",
             has_layer,
             |s, p| step_effect(s, p, EffectStep::Down)

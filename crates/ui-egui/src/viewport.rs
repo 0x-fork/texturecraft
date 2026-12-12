@@ -33,8 +33,6 @@ pub(crate) use material_priority::MaterialPriority;
 pub const STENCIL_KEY: egui::Key = egui::Key::S;
 /// Hold this key with the Clone tool and click to set the source
 pub const CLONE_SOURCE_KEY: egui::Key = egui::Key::V;
-/// Hold this key with any tool and click the mesh to select the layer laying something down there
-pub const PICK_LAYER_KEY: egui::Key = egui::Key::R;
 
 pub const VIEW_3D: u64 = 1;
 pub const VIEW_2D: u64 = 2;
@@ -905,6 +903,7 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
     let size = rect.size();
     app.session.viewport = Vec2::new(size.x.max(MIN_CAMERA_VIEWPORT), size.y.max(MIN_CAMERA_VIEWPORT));
     let modifiers = ui.input(|input| input.modifiers);
+    let mac = craft_keymap::egui::platform(ui.ctx()).is_mac();
     // On Mac Shift+Command orbits in steps, leaving Shift+Control for straight strokes
     let snap_orbit = modifiers.mac_cmd && modifiers.shift && !modifiers.alt;
     let (alt, shift) = (modifiers.alt || snap_orbit, modifiers.shift);
@@ -927,10 +926,10 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
     let stencil_drag = s_held && stencil_moves && app.session.tool.stencil.is_some();
     if stencil_drag || adjusting || holding {
         // The stencil, the brush or the held Move on model button changes instead of the camera
-    } else if response.dragged_by(PointerButton::Middle) {
+    } else if mac && response.dragged_by(PointerButton::Middle) {
         app.camera_glide = None;
-        app.session.camera.pan(delta.x / size.y, delta.y / size.y);
-    } else if pan_modifier && response.dragged_by(PointerButton::Primary) {
+        app.session.camera.zoom(-delta.y * DRAG_ZOOM_PER_POINT * app.ui.prefs.drag_zoom_scale());
+    } else if response.dragged_by(PointerButton::Middle) || pan_modifier && response.dragged_by(PointerButton::Primary) {
         // Ctrl+Alt+left or Command+Option+left pans like the middle button
         app.camera_glide = None;
         app.session.camera.pan(delta.x / size.y, delta.y / size.y);
@@ -944,7 +943,7 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
         }
     } else if response.dragged_by(PointerButton::Secondary) {
         app.camera_glide = None;
-        if modifiers.alt {
+        if modifiers.alt && !mac {
             app.session.camera.zoom(-delta.y * DRAG_ZOOM_PER_POINT * app.ui.prefs.drag_zoom_scale());
         } else if shift {
             turn_environment(&mut app.session, delta.x * LIGHT_DEGREES_PER_POINT);
@@ -1037,8 +1036,8 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
     }
 
     // Layer picking takes precedence over the active painting tool
-    let r_held = layer_pick_key(app, ui);
-    if r_held
+    let pick_held = layer_pick_key(app, ui);
+    if pick_held
         && !alt
         && app.layer_pick_list.is_none()
         && response.clicked_by(PointerButton::Primary)
@@ -1048,7 +1047,7 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
     }
 
     // The layer list consumes clicks before any armed picker
-    let layer_pick_takes_click = r_held || crate::layer_pick_list::blocks_view_input(app);
+    let layer_pick_takes_click = pick_held || crate::layer_pick_list::blocks_view_input(app);
 
     // A 3D generator's armed point pick: a click sets the point there instead of painting
     let point_pick = crate::generator_point_pick::armed_on(ui.ctx(), &app.session);
@@ -1105,7 +1104,7 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
     // A dismissing click cannot paint or place a decal through the rail popup
     let rail_popup = crate::rail_popup::blocks_paint_input(app, ui.ctx());
 
-    crate::properties_popup::open_on_right_click(app, ui, &response, rect, s_held || v_held || r_held);
+    crate::properties_popup::open_on_right_click(app, ui, &response, rect, s_held || v_held || pick_held);
 
     // A press that closes an open colour picker only closes it: it neither paints nor moves a projection
     let picker = crate::color_picker::blocks_view_press(ui.ctx());
@@ -1146,7 +1145,7 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
         && !holding
         && !s_held
         && !v_held
-        && !r_held
+        && !pick_held
         && !focus_pick
         && !popup
         && !picking
@@ -1168,7 +1167,7 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
     let plane_pick = !popup
         && !s_held
         && !v_held
-        && !r_held
+        && !pick_held
         && !focus_pick
         && !picking
         && touch.is_none()
@@ -1180,7 +1179,7 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
         && !adjusting
         && !s_held
         && !v_held
-        && !r_held
+        && !pick_held
         && !focus_pick
         && !popup
         && !picking
@@ -1200,7 +1199,7 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
         && !adjusting
         && !s_held
         && !v_held
-        && !r_held
+        && !pick_held
         && !focus_pick
         && !picking
         && touch.is_none()
@@ -1228,11 +1227,13 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
         let pressure = pen_pressure(ui);
         if response.drag_started_by(PointerButton::Primary) || response.clicked_by(PointerButton::Primary) {
             // Shift+click paints a straight line from where the last stroke ended on the model; Ctrl+Shift snaps its angle
-            let line_from = if shift { line_anchor_screen(app, rect) } else { None };
+            let resume = ui.input(|input| input.key_down(egui::Key::A));
+            let ignore_stencil = ui.input(|input| input.key_down(egui::Key::N));
+            let line_from = if shift || resume { line_anchor_screen(app, rect) } else { None };
             if let Some(pointer) = response.interact_pointer_pos() {
                 let pointer = snapped_end(line_from.filter(|_| snap).map(|from| pos2(rect.left() + from.x, rect.top() + from.y)), pointer);
                 let start = line_from.unwrap_or(local(pointer));
-                match app.session.begin_stroke(start, app.session.viewport, pressure) {
+                match app.session.begin_brush_stroke(start, app.session.viewport, pressure, ignore_stencil) {
                     Ok(_) => {
                         crate::inactive_set_hint::hint_on_stroke_start(app, start);
                         if line_from.is_some() {
@@ -1282,7 +1283,7 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
     polygon_fill_box_overlay(ui, rect, fill_box);
 
     // Announce the contributing layer while the pick key is held
-    if r_held
+    if pick_held
         && app.layer_pick_list.is_none()
         && let Some(hover) = response.hover_pos()
         && let Some(label) = crate::layer_pick_list::hover_label(app, ui, local(hover))
@@ -1297,7 +1298,7 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
     let mut symmetry_cursor = None;
     if tool_acts(app)
         && !navigating
-        && !r_held
+        && !pick_held
         && response.hovered()
         && brush_tool(app.session.tool.tool)
         && (app.session.tool.tool != Tool::Path || adjusting)
@@ -1951,9 +1952,9 @@ fn clone_source_key(app: &TextureCraftApp, ui: &Ui) -> bool {
         && !crate::framework::widget_has_keyboard(ui.ctx())
 }
 
-/// R held over a view in painting mode, outside a text field: clicks select the layer under the cursor
+/// The user-assigned layer key held over a view in painting mode, outside a text field: clicks select the layer under the cursor
 fn layer_pick_key(app: &TextureCraftApp, ui: &Ui) -> bool {
-    app.ui.mode == crate::state::Mode::Painting && ui.input(|input| input.key_down(PICK_LAYER_KEY)) && !ui.ctx().egui_wants_keyboard_input()
+    app.ui.mode == crate::state::Mode::Painting && ui.input(|input| app.bindings.picking_layer(input)) && !ui.ctx().egui_wants_keyboard_input()
 }
 
 /// The pointing hand and a label beside it naming the layer under it while the layer pick key is held, announced as it changes
@@ -2401,8 +2402,10 @@ fn view_2d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
 
     // Middle drag and Ctrl+Alt+left or Command+Option+left pan without changing the brush
     let delta = ui.input(|input| input.pointer.delta());
+    let mac = craft_keymap::egui::platform(ui.ctx()).is_mac();
+    let middle = response.dragged_by(PointerButton::Middle);
     let ctrl_alt_pan = alt && pan_modifier && response.dragged_by(PointerButton::Primary);
-    if response.dragged_by(PointerButton::Middle) || ctrl_alt_pan {
+    if (!mac && middle) || ctrl_alt_pan {
         app.ui.uv_pan[0] += delta.x / size.x * 2.0;
         app.ui.uv_pan[1] -= delta.y / size.y * 2.0;
     }
@@ -2426,7 +2429,7 @@ fn view_2d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
     if !(turning && shift) {
         app.uv_rotation_snap = None;
     }
-    if alt && response.dragged_by(PointerButton::Secondary) {
+    if (mac && middle) || (!mac && alt && response.dragged_by(PointerButton::Secondary)) {
         let change = (delta.x * UV_DRAG_ZOOM_PER_POINT_RIGHT + delta.y * UV_DRAG_ZOOM_PER_POINT_DOWN) * app.ui.prefs.drag_zoom_scale();
         let old_zoom = app.ui.uv_zoom;
         let new_zoom = (old_zoom * change.exp()).clamp(UV_VIEW_MIN_ZOOM, UV_VIEW_MAX_ZOOM);
@@ -2720,7 +2723,8 @@ fn paint_2d_input(
     let stroke_end = ui.scope_id().with("paint_2d_stroke_end");
 
     if response.drag_started_by(PointerButton::Primary) || response.clicked_by(PointerButton::Primary) {
-        let line_start = app.last_paint_uv.filter(|_| shift).and_then(|point| point.uv_for(&app.session));
+        let resume = ui.input(|input| input.key_down(egui::Key::A));
+        let line_start = app.last_paint_uv.filter(|_| shift || resume).and_then(|point| point.uv_for(&app.session));
         if let Some(pointer) = response.interact_pointer_pos() {
             let from = line_start.filter(|_| snap).map(|start| to_screen(start.x, start.y));
             let uv = to_uv(snapped_end(from, pointer));
