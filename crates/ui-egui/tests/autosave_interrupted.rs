@@ -332,15 +332,27 @@ fn check_replaced_delete(folder: &Path) {
     let original_record = std::fs::read(&record).unwrap();
     drop(crashed);
     let mut harness = start();
+
     press(&mut harness, "Discard: before delete");
     execute(&mut project("different archive"), "file.saveCopy", &serde_json::json!({ "path": copy })).unwrap();
+
+    // Give the replacement a distinct version even on filesystems with coarse timestamps
+    std::fs::File::options().write(true).open(&copy).unwrap().set_modified(std::time::SystemTime::UNIX_EPOCH).unwrap();
     let replacement = std::fs::read(&copy).unwrap();
 
     press(&mut harness, "Delete copy: before delete");
 
     assert_eq!(std::fs::read(&copy).expect("the replacement was not deleted"), replacement);
     assert_eq!(std::fs::read(&record).unwrap(), original_record);
-    std::fs::remove_file(copy).unwrap();
+    assert!(harness.get_by_label("Cancel: before delete").is_focused());
+
+    harness.key_press(egui::Key::Enter);
+    harness.run_steps(3);
+    press(&mut harness, "Discard: before delete");
+    press(&mut harness, "Delete copy: before delete");
+
+    assert!(!copy.exists(), "a fresh confirmation can delete the replacement");
+    assert!(!record.exists(), "a fresh confirmation also removes the origin record");
     harness.state_mut().finish_session();
 }
 

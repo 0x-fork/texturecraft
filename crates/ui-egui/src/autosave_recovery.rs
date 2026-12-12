@@ -416,9 +416,7 @@ fn answer(app: &mut TextureCraftApp, request: RecoveryRequest) {
         return;
     }
 
-    if checked_version(app, &copy, None).is_none() {
-        return;
-    }
+    let Some(live_version) = checked_version(app, &copy, None) else { return };
 
     let Some(recovery) = &mut app.autosave_recovery else { return };
     match request {
@@ -431,6 +429,8 @@ fn answer(app: &mut TextureCraftApp, request: RecoveryRequest) {
             }
         }
         RecoveryRequest::AskToDiscard(_) => {
+            // Pin the version when asking so confirmation cannot delete a later replacement
+            recovery.copies[index].version = Some(live_version);
             recovery.deleting = Some(copy.path);
             recovery.focus(index);
         }
