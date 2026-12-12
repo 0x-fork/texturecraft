@@ -21,7 +21,7 @@ fn project(name: &str) -> Session {
 fn start() -> Harness<'static, TextureCraftApp> {
     let mut harness = Harness::builder()
         .with_context_setup(texturecraft_ui_egui::framework::install_headless)
-        .build_eframe(|cc| TextureCraftApp::new(cc, project("untitled")));
+        .build_eframe(|cc| TextureCraftApp::new(cc, Session::closed().unwrap()));
     // The buttons are found by their English names, whatever the system's language
     harness.state_mut().ui.prefs.language = "en".into();
     harness.step();

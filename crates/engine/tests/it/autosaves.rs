@@ -152,3 +152,20 @@ fn discard_deletes_only_a_copy_of_the_autosave_folder() {
     assert!(!copy.exists() && !inside.join("hero.origin.json").exists());
     std::fs::remove_dir_all(&folder).unwrap();
 }
+
+/// The desktop app starts with no project open, which is when an interrupted run's copies are offered
+#[test]
+fn the_copies_are_listed_and_discarded_with_no_project_open() {
+    let folder = folder("closed");
+    let copy = folder.join("hero.tcraft");
+    written(&copy, Duration::ZERO);
+    let mut app = Session::closed().unwrap();
+    app.autosave_dir = Some(folder.clone());
+
+    let listed = execute(&mut app, "project.autosaves", &json!({})).unwrap();
+    assert_eq!(listed["copies"].as_array().map(Vec::len), Some(1));
+    execute(&mut app, "project.autosave.discard", &json!({"path": copy})).unwrap();
+
+    assert!(!copy.exists());
+    std::fs::remove_dir_all(&folder).unwrap();
+}

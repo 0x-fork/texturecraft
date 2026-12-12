@@ -172,6 +172,8 @@ fn works_without_project(id: &str) -> bool {
             | "project.new"
             | "project.sample"
             | "project.inspect"
+            | "project.autosaves"
+            | "project.autosave.discard"
             | "viewport.frame"
             | "project.templates"
             | "export.presets"

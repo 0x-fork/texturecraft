@@ -60,6 +60,7 @@ impl TextureCraftApp {
     /// An unsaved project's copy keeps its first autosave name until the project is saved
     pub(crate) fn autosave_path(&mut self, folder: &Path) -> PathBuf {
         let Some(saved) = self.session.path.as_deref() else {
+            self.autosave_claim = None;
             let project = self.session.project_id;
             if let Some((owner, name)) = &self.unsaved_autosave_file
                 && *owner == project
@@ -100,6 +101,7 @@ impl TextureCraftApp {
             }
         }
 
+        self.autosave_claim = None;
         folder.join(file_name(&stem, new_suffix(self.session.project_id)))
     }
 }

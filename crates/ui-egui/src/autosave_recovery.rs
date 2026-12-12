@@ -48,7 +48,13 @@ impl TextureCraftApp {
             Err(error) => log::warn!("an unexpected exit of this run will go unnoticed: {error}"),
         }
 
-        self.autosave_recovery = AutosaveRecovery::of(&folder, SessionMarker::claim_interrupted(&folder));
+        match AutosaveRecovery::of(&folder, SessionMarker::claim_interrupted(&folder)) {
+            Ok(recovery) => self.autosave_recovery = recovery,
+            Err(error) => {
+                self.toast(trf("Could not look for unsaved work: {error}", &[("error", &error)]), true);
+                self.announce_latest_toast();
+            }
+        }
     }
 
     /// A normal quit: retire this run's marker and those of the interrupted runs whose copies were all answered
@@ -68,6 +74,12 @@ impl TextureCraftApp {
     pub(crate) fn answer_recovery(&mut self, path: &Path) {
         if let Some(recovery) = &mut self.autosave_recovery {
             recovery.copies.retain(|copy| Path::new(&copy.path) != path);
+
+            // A question about a copy no longer listed is not asked
+            if recovery.deleting.as_deref().is_some_and(|asked| Path::new(asked) == path) {
+                recovery.deleting = None;
+                recovery.take_focus = true;
+            }
         }
     }
 }
@@ -84,21 +96,24 @@ fn retire(marker: SessionMarker) {
 
 impl AutosaveRecovery {
     /// The copies of `folder` that the runs of `markers` left newer than their projects; None when there are none to
-    /// offer. A marker with nothing to offer is retired
-    fn of(folder: &Path, markers: Vec<SessionMarker>) -> Option<Self> {
+    /// offer. A marker with nothing to offer is retired. A folder that cannot be listed is an error, and its markers
+    /// are only let go, so a later start can try again
+    fn of(folder: &Path, markers: Vec<SessionMarker>) -> Result<Option<Self>, String> {
         if markers.is_empty() {
-            return None;
+            return Ok(None);
         }
 
-        // Unlisted markers are only let go, so a later start can try again
-        let listed = copies(folder).map_err(|error| log::warn!("could not list the autosave copies: {error}")).ok()?;
+        let listed = copies(folder).map_err(|error| {
+            log::warn!("could not list the autosave copies: {error}");
+            error.to_string()
+        })?;
         let offered: Vec<AutosaveCopy> = listed.into_iter().filter(|copy| copy.newer && markers.iter().any(|marker| written_by(copy, marker))).collect();
         let (kept, empty): (Vec<_>, Vec<_>) = markers.into_iter().partition(|marker| offered.iter().any(|copy| written_by(copy, marker)));
         for marker in empty {
             retire(marker);
         }
 
-        (!offered.is_empty()).then_some(Self { markers: kept, copies: offered, closed: false, deleting: None, take_focus: true, opening: None })
+        Ok((!offered.is_empty()).then_some(Self { markers: kept, copies: offered, closed: false, deleting: None, take_focus: true, opening: None }))
     }
 }
 
@@ -207,6 +222,8 @@ pub(crate) fn show(app: &mut TextureCraftApp, ctx: &egui::Context) {
         answer(app, request);
     } else if (not_now || !open)
         && let Some(recovery) = &mut app.autosave_recovery
+        // The copy being opened is read next frame, so the dialog stays until then
+        && recovery.opening.is_none()
     {
         recovery.closed = true;
     }

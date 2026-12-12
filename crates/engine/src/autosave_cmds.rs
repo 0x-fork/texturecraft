@@ -178,10 +178,14 @@ mod native {
         }
 
         std::fs::remove_file(path)?;
+
+        // The copy is gone: a record left behind lists nothing, and the next copy of the name rewrites it
         match std::fs::remove_file(path.with_extension(RECORD_EXT)) {
-            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
-            _ => Ok(()),
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => log::warn!("could not remove the record of {}: {error}", path.display()),
+            _ => {}
         }
+
+        Ok(())
     }
 
     /// When the regular file at `path` was last written; None when there is none, as for a link or a folder

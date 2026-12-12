@@ -23,7 +23,10 @@ use crate::state::ViewLayout;
 use crate::theme::Tokens;
 use crate::toolbar::{MAX_BRUSH_SIZE, MIN_BRUSH_SIZE};
 
+mod closed_viewport_callback;
 mod material_priority;
+
+use closed_viewport_callback::ClosedViewportCallback;
 pub(crate) use material_priority::MaterialPriority;
 
 /// Hold this key with a brush tool to rotate, scale or move the stencil with the mouse
@@ -35,6 +38,9 @@ pub const PICK_LAYER_KEY: egui::Key = egui::Key::R;
 
 pub const VIEW_3D: u64 = 1;
 pub const VIEW_2D: u64 = 2;
+
+/// How often the viewport checks whether the padding map across UV seams is ready: its worker does not request a frame
+const SEAM_PADDING_POLL: std::time::Duration = std::time::Duration::from_millis(50);
 
 /// While on, a click in the 3D view focuses the depth of field there (a transient UI mode kept in
 /// egui's memory).
@@ -119,6 +125,12 @@ pub fn central(app: &mut TextureCraftApp, ui: &mut Ui) {
             gpu.renderer.drop_view(VIEW_3D);
             gpu.renderer.drop_view(VIEW_2D);
         }
+
+        if app.gpu.is_some() {
+            let rect = ui.available_rect_before_wrap();
+            ui.painter().add(eframe::egui_wgpu::Callback::new_paint_callback(rect, ClosedViewportCallback));
+        }
+
         empty_views(app, ui);
         return;
     }
@@ -550,6 +562,9 @@ impl PendingSync {
         let bake_busy = gpu.bake_busy();
         if scene.compositor_changed || display_pending || composite_pending || bake_busy {
             ui.ctx().request_repaint();
+        }
+        if gpu.seam_padding_pending() {
+            ui.ctx().request_repaint_after(SEAM_PADDING_POLL);
         }
         #[cfg(not(target_arch = "wasm32"))]
         let cache_poll = gpu.material_cache_poll_after();
@@ -2245,9 +2260,10 @@ pub(crate) fn brush_cursor(app: &TextureCraftApp, ui: &Ui, rect: Rect, position:
     }
 }
 
-/// This frame's pen pressure (0..1), or 1 without a pen. Pressure arrives as touch force: the
-/// windowing layer reports it for Windows Ink pens, and in the browser for pens that send touch
-/// events (tablets and phones); other pens come through as a mouse.
+/// This frame's pen pressure (0..1), or 1 without a pen. Pressure arrives as touch force (in the
+/// browser, for pens that send touch events) or, on the desktop, as the pen force craft-tablet's
+/// adapter reads (X11, Wayland, macOS and, through its Windows Ink hook, Windows, where the adapter
+/// removes the pen's own touch events); other pens come through as a mouse.
 /// shortcut: the windowing layer reports no pen tilt, so tilt can't drive the brush angle yet.
 pub fn pen_pressure(ui: &Ui) -> f32 {
     let pressure_id = egui::Id::unique("pen_pressure");
@@ -2304,6 +2320,12 @@ pub fn pen_pressure(ui: &Ui) -> f32 {
             1.0
         }
         _ => {
+            // The desktop pen craft-tablet reads (X11, Wayland, macOS) comes as the frame's pen force, not a touch
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some(pressure) = craft_tablet::egui::pen_force(ui.ctx()) {
+                ui.data_mut(|data| *data.get_temp_mut_or(pressure_id, pressure) = pressure);
+                return pressure;
+            }
             let (primary_pressed, primary_active) =
                 ui.input(|input| (input.pointer.primary_pressed(), input.pointer.primary_down() || input.pointer.primary_released()));
 

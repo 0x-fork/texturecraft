@@ -270,8 +270,8 @@ width and preserve the texture set's aspect ratio.
 `textureSet.settings {ts: 0, normalMixing: "replace", aoMixing: "none",
 heightToNormal: "sharp", uvPadding: "3d"}` changes those four settings in one
 undo step. `textureSet.inspect {ts: 0}` reports the size, settings and channels.
-Across-seam padding is the default for new sets. Older sets without a padding
-mode keep island-edge padding.
+Island-edge padding is the default for new sets and for older sets without a
+padding mode; sets saved with across-seam padding keep it.
 
 `textureSet.channels {ts: 0, add: ["user0"]}` adds a stored, exportable channel.
 Use `remove` to remove channels and `allSets: true` to apply the same edits to
@@ -521,7 +521,7 @@ the files a project names) and any command given a `path` or `dir`, at the top l
 a `files` entry (`resource.import`, `material.save`, `material.load`, `textureSet.meshMap.import`, …), in both modes: use the workspace tools below. `resource.text`
 takes a font family, not a path: it reads only the system's font folders.
 
-`file.close` leaves no project open: `session.inspect` then reports `projectOpen: false`, `command.list` marks every command but the project-independent ones as not enabled: the ones that open or create a project (`file.open`, `file.new`, `project.new`, `project.sample`), `project.inspect`, `viewport.frame`, `project.templates`, the `export.preset*` commands (`export.presets`, `export.preset.get`, `export.preset.save`, `export.preset.remove`) and the library and preset listings (`brush.preset.list`, `alpha.list`, `filter.list`, `material.list`, `mask.smart.list`, `text.fonts`), each still subject to its own enabled check. The rest are refused with "no project is open" until a project is opened or created. A `texturecraft --control` run starts with the sample project (an empty material ball with `--empty`); the app without `--control` starts with no project.
+`file.close` leaves no project open: `session.inspect` then reports `projectOpen: false`, `command.list` marks every command but the project-independent ones as not enabled: the ones that open or create a project (`file.open`, `file.new`, `project.new`, `project.sample`), `project.inspect`, `project.autosaves`, `project.autosave.discard`, `viewport.frame`, `project.templates`, the `export.preset*` commands (`export.presets`, `export.preset.get`, `export.preset.save`, `export.preset.remove`) and the library and preset listings (`brush.preset.list`, `alpha.list`, `filter.list`, `material.list`, `mask.smart.list`, `text.fonts`), each still subject to its own enabled check. The rest are refused with "no project is open" until a project is opened or created. A `texturecraft --control` run starts with the sample project (an empty material ball with `--empty`); the app without `--control` starts with no project.
 
 The desktop control channel accepts `rebuildUvs: true` on `file.new` to generate a new UV layout.
 The default keeps a complete authored layout and unwraps meshes that need UVs, including on reopen.
@@ -845,8 +845,10 @@ In the app, `viewport.frame` also resets the 2D view (pan, zoom and rotation), a
 saved, or a copy without a record), `newer` (false once that file has been saved after the copy) and
 `session` (the app run that wrote it, or null).
 The desktop app lists its own `autosave` folder; elsewhere give `dir`. Automation clients are refused
-`dir`, as every host folder. Beside each copy the app keeps `<copy>.origin.json` with the saved
-project's path and the run.
+`dir`, as every host folder; they are refused `project.autosaves` altogether, as without `dir` it reads
+the window's own folder. Both commands work with no project open. Beside each copy the app keeps a
+record named like it, with `.origin.json` in place of `.tcraft`, holding the saved project's path and
+the run.
 
 `project.autosave.discard {path, dir?}` deletes a copy and its record; it refuses anything that is
 not a project file directly inside that folder. Automation clients are refused it, as it takes a host
@@ -859,9 +861,9 @@ and Discard. Copies left unanswered are offered again at the next start. Runs st
 `--control` do none of this.
 
 An autosave never writes over a copy of another run whose marker is still there: a saved project's
-copy then takes another name, until that run quits or what it left has been answered. While an app
-writes a saved project's copy it holds a lock on `<copy>.claim`, so a second app with the same
-project open takes another name too.
+copy then takes another name, until the app that found the interrupted run quits. While an app
+writes a saved project's copy it holds a lock on the copy's `.claim` file (named like the record), so
+a second app with the same project open takes another name too.
 
 ## Camera views and projection
 
