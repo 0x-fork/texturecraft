@@ -2,7 +2,7 @@ struct Params {
     width: u32,
     height: u32,
     background: u32,
-    has_bake: u32,
+    flags: u32,
 }
 @group(0) @binding(0) var<uniform> p: Params;
 @group(0) @binding(1) var<storage, read> channels: array<u32>;
@@ -27,10 +27,15 @@ fn scalar(source: u32, channel: u32, default_value: f32) -> f32 {
 }
 
 fn pixel(index: u32) -> u32 {
-    let source = sources[index];
+    var source = index;
+    if (p.flags & 2u) != 0u {
+        if (sources[index / 32u] & (1u << (index % 32u))) == 0u { return p.background; }
+    } else {
+        source = sources[index];
+    }
     if source == 0xffffffffu { return p.background; }
     var occlusion = scalar(source, 0u, 1.0);
-    if p.has_bake != 0u { occlusion *= baked[source]; }
+    if (p.flags & 1u) != 0u { occlusion *= baked[source]; }
     return byte(occlusion) | (byte(scalar(source, 1u, 0.5)) << 8u) | (byte(scalar(source, 2u, 0.0)) << 16u);
 }
 

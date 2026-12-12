@@ -118,8 +118,7 @@ impl<'a> MapRenderer<'a> {
 
     pub(super) fn pack_orm(&self, file: &PlannedFile, device: &dyn texturecraft_compose::orm_export::OrmExportDevice) -> Option<((u32, u32), Vec<u8>)> {
         use super::{SourceRef, VirtualMap};
-        use std::borrow::Cow;
-        use texturecraft_compose::orm_export::OrmExport;
+        use texturecraft_compose::orm_export::{OrmExport, OrmSources};
         use texturecraft_core::{AoMixing, BakedMap, Channel};
 
         let size = (self.width, self.height);
@@ -162,18 +161,8 @@ impl<'a> MapRenderer<'a> {
         let channels = [Channel::AmbientOcclusion, Channel::Roughness, Channel::Metallic]
             .map(|channel| sampler.comp.channels.get(&channel).filter(|_| self.set.has_channel(channel)));
         let sources = match &self.padding {
-            Some(padding) if padding.crossed.is_empty() => Cow::Borrowed(padding.flat.src.as_slice()),
-            Some(padding) => {
-                let mut sources = padding.flat.src.clone();
-                for &(pixel, source) in padding.crossed.iter() {
-                    let flat = sources.get_mut(pixel as usize)?;
-                    if *flat != u32::MAX && *flat != pixel {
-                        *flat = source;
-                    }
-                }
-                Cow::Owned(sources)
-            }
-            None => Cow::Owned(sampler.coverage.par_iter().enumerate().map(|(i, &covered)| if covered { i as u32 } else { u32::MAX }).collect()),
+            Some(padding) => OrmSources::Padding { flat: &padding.flat.src, crossed: &padding.crossed },
+            None => OrmSources::Coverage(sampler.coverage),
         };
         let background = if matches!(self.options.padding, Padding::DilationDefault(_) | Padding::Infinite) {
             let channel = |c: Channel| u32::from(super::quantize_u8(c.default_value()[0]));
@@ -181,7 +170,7 @@ impl<'a> MapRenderer<'a> {
         } else {
             0
         };
-        let bytes = device.pack_orm(OrmExport { width: self.width, height: self.height, channels, baked_ao, sources: &sources, background })?;
+        let bytes = device.pack_orm(OrmExport { width: self.width, height: self.height, channels, baked_ao, sources, background })?;
         (bytes.len() == pixels.checked_mul(3)?).then_some((size, bytes))
     }
 

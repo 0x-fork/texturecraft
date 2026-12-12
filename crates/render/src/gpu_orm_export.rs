@@ -1,13 +1,14 @@
 //! Pack the document's exact scalar channels and its baked occlusion into RGB8 for export.
 use crate::cached_pipelines::CachedPipelines;
+use crate::gpu_memory::StagingBudget;
 use crate::gpu_trace::scoped;
+use std::borrow::Cow;
 use std::sync::{
     Arc, Mutex, OnceLock, Weak,
     atomic::{AtomicU64, Ordering},
 };
-use texturecraft_compose::orm_export::{OrmExport, OrmExportDevice};
+use texturecraft_compose::orm_export::{OrmExport, OrmExportDevice, OrmSources};
 use texturecraft_texel::{TILE, TILE_AREA, TileIdentity, TileImage};
-use wgpu::util::DeviceExt;
 
 pub struct GpuOrmExport {
     device: wgpu::Device,
@@ -46,10 +47,6 @@ impl GpuOrmExport {
         Self { device, queue, pipeline: OnceLock::new(), inputs: Mutex::default(), budget: AtomicU64::new(u64::MAX) }
     }
 
-    fn upload(&self, label: &'static str, data: &[u8], usage: wgpu::BufferUsages) -> wgpu::Buffer {
-        self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some(label), contents: data, usage })
-    }
-
     fn inputs(&self, input: &OrmExport<'_>, limit: u64) -> Option<ResidentInputs> {
         let cols = input.width.div_ceil(TILE);
         let rows = input.height.div_ceil(TILE);
@@ -85,9 +82,15 @@ impl GpuOrmExport {
             packed.extend_from_slice(bytemuck::cast_slice(tile));
         }
         let usage = wgpu::BufferUsages::STORAGE;
-        let tiles = self.upload("tc_orm_tiles", &packed, usage);
+
         let bake = input.baked_ao.map_or(&[1.0][..], |plane| plane.as_slice());
-        let occlusion = self.upload("tc_orm_bake", bytemuck::cast_slice(bake), usage);
+        let (tiles, occlusion) = StagingBudget::default()
+            .upload_mesh(&self.device, &self.queue, "ORM export inputs", |staging| {
+                let tiles = staging.upload_buffer(&self.device, &self.queue, "tc_orm_tiles", &packed, usage)?;
+                let occlusion = staging.upload_buffer(&self.device, &self.queue, "tc_orm_bake", bytemuck::cast_slice(bake), usage)?;
+                Ok((tiles, occlusion))
+            })
+            .ok()?;
         Some(ResidentInputs {
             size: (input.width, input.height),
             channels: input.channels.map(|image| image.map(TileImage::identity)),
@@ -131,15 +134,21 @@ impl OrmExportDevice for GpuOrmExport {
 
     fn pack_orm(&self, input: OrmExport<'_>) -> Option<Vec<u8>> {
         let pixels = u64::from(input.width) * u64::from(input.height);
+        // Four consecutive texels form three tightly packed u32 output words.
+        if pixels == 0 || !pixels.is_multiple_of(4) || pixels > u64::from(u32::MAX) {
+            return None;
+        }
         let limits = self.device.limits();
         let limit = limits.max_storage_buffer_binding_size.min(limits.max_buffer_size);
-        // Four consecutive texels form three tightly packed u32 output words.
-        if pixels == 0
-            || !pixels.is_multiple_of(4)
-            || pixels > u64::from(u32::MAX)
-            || input.sources.len() as u64 != pixels
+        let (num_sources, source_bytes) = match input.sources {
+            OrmSources::Coverage(mask) => (mask.len(), pixels.div_ceil(32) * 4),
+            OrmSources::Padding { flat, .. } => (flat.len(), pixels * 4),
+        };
+        if num_sources as u64 != pixels
             || input.baked_ao.is_some_and(|p| p.len() as u64 != pixels)
-            || pixels * 4 > limit
+            || source_bytes > limit
+            || pixels * 3 > limit
+            || input.baked_ao.is_some() && pixels * 4 > limit
             || limits.max_storage_buffers_per_shader_stage < 4
             || limits.max_compute_invocations_per_workgroup < 64
             || limits.max_compute_workgroup_size_x < 64
@@ -149,12 +158,12 @@ impl OrmExportDevice for GpuOrmExport {
         }
         let output_size = pixels * 3;
         let bake_size = if input.baked_ao.is_some() { pixels * 4 } else { 4 };
-        let available = self.budget.load(Ordering::Relaxed).checked_sub(pixels * 4 + 2 * output_size + bake_size + 16)?;
+        let available = self.budget.load(Ordering::Relaxed).checked_sub(source_bytes + 2 * output_size + bake_size + 16 + StagingBudget::BYTES as u64)?;
         let mut cache = self.inputs.lock().ok()?;
         let pipeline = self.pipeline()?;
         if !cache.as_ref().is_some_and(|c| c.matches(&input)) {
             *cache = None;
-            *cache = scoped(&self.device, "ORM export inputs", || self.inputs(&input, available.min(limit))).ok()?;
+            *cache = self.inputs(&input, available.min(limit));
         }
         let resident = cache.as_ref()?;
         if resident.tiles.size() > available {
@@ -166,13 +175,45 @@ impl OrmExportDevice for GpuOrmExport {
         if cols == 0 || groups.div_ceil(cols) > max_groups {
             return None;
         }
+        // A no-padding export only needs a coverage bit per pixel. Allocate seam overrides
+        // or this packed mask only after adapter limits and the full working budget pass.
+        let (indices, masked): (Cow<'_, [u32]>, bool) = match input.sources {
+            OrmSources::Coverage(mask) => {
+                let mut bits = Vec::new();
+                bits.try_reserve_exact(mask.len().div_ceil(32)).ok()?;
+                bits.extend(mask.chunks(32).map(|px| px.iter().enumerate().fold(0, |word, (i, &set)| word | (u32::from(set) << i))));
+                (Cow::Owned(bits), true)
+            }
+            OrmSources::Padding { flat, crossed: [] } => (Cow::Borrowed(flat), false),
+            OrmSources::Padding { flat, crossed } => {
+                let mut indices = Vec::new();
+                indices.try_reserve_exact(flat.len()).ok()?;
+                indices.extend_from_slice(flat);
+                for &(pixel, source) in crossed {
+                    let index = indices.get_mut(pixel as usize)?;
+                    if *index != u32::MAX && *index != pixel {
+                        *index = source;
+                    }
+                }
+                (Cow::Owned(indices), false)
+            }
+        };
+        let flags = u32::from(input.baked_ao.is_some()) | (u32::from(masked) << 1);
+        let (sources, params) = StagingBudget::for_frame()
+            .upload_mesh(&self.device, &self.queue, "ORM export parameters", |staging| {
+                let sources =
+                    staging.upload_buffer(&self.device, &self.queue, "tc_orm_sources", bytemuck::cast_slice(&indices), wgpu::BufferUsages::STORAGE)?;
+                let params = staging.upload_buffer(
+                    &self.device,
+                    &self.queue,
+                    "tc_orm_params",
+                    bytemuck::cast_slice(&[input.width, input.height, input.background, flags]),
+                    wgpu::BufferUsages::UNIFORM,
+                )?;
+                Ok((sources, params))
+            })
+            .ok()?;
         let staging = scoped(&self.device, "ORM export", || {
-            let sources = self.upload("tc_orm_sources", bytemuck::cast_slice(input.sources), wgpu::BufferUsages::STORAGE);
-            let params = self.upload(
-                "tc_orm_params",
-                bytemuck::cast_slice(&[input.width, input.height, input.background, u32::from(input.baked_ao.is_some())]),
-                wgpu::BufferUsages::UNIFORM,
-            );
             let buffer =
                 |label, usage| self.device.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size: output_size, usage, mapped_at_creation: false });
             let output = buffer("tc_orm_rgb", wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC);
@@ -230,8 +271,14 @@ mod tests {
         sources[1] = 65;
         sources[120] = 3;
         let check = |ao: &TileImage, bake: &Arc<Vec<f32>>| {
-            let input =
-                OrmExport { width, height: 1, channels: [Some(ao), Some(&roughness), None], baked_ao: Some(bake), sources: &sources, background: 0x0080ff };
+            let input = OrmExport {
+                width,
+                height: 1,
+                channels: [Some(ao), Some(&roughness), None],
+                baked_ao: Some(bake),
+                sources: OrmSources::Padding { flat: &sources, crossed: &[] },
+                background: 0x0080ff,
+            };
             let pixels = device.pack_orm(input).expect("GPU should handle this export");
             let quantize = |v: f32| (v * 255.0 + 0.5) as u8;
             let expected: Vec<_> = sources
@@ -257,3 +304,6 @@ mod tests {
         assert!(device.inputs.lock().unwrap().is_none());
     }
 }
+
+#[cfg(test)]
+mod export_tests;

@@ -1,6 +1,13 @@
 use std::sync::Arc;
 use texturecraft_texel::TileImage;
 
+/// How an output texel finds its source, borrowed until the device accepts the export.
+#[derive(Clone, Copy)]
+pub enum OrmSources<'a> {
+    Coverage(&'a [bool]),
+    Padding { flat: &'a [u32], crossed: &'a [(u32, u32)] },
+}
+
 /// Authoritative document inputs for a same-size, linear RGB8 occlusion/roughness/metallic export.
 pub struct OrmExport<'a> {
     pub width: u32,
@@ -9,7 +16,7 @@ pub struct OrmExport<'a> {
     pub channels: [Option<&'a TileImage>; 3],
     pub baked_ao: Option<&'a Arc<Vec<f32>>>,
     /// One source texel per output texel, including seam and island padding.
-    pub sources: &'a [u32],
+    pub sources: OrmSources<'a>,
     /// The RGB8 value beyond the padding distance, packed in the low three bytes.
     pub background: u32,
 }
