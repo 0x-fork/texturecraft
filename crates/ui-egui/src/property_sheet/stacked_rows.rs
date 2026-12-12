@@ -338,7 +338,7 @@ impl PropertySheet<'_> {
             let scale = 10_f32.powi(decimals as i32);
             ((edited * scale).round() / scale).clamp(*range.start(), *range.end())
         };
-        let typed = self.value_text_field(id, value_text, *value, &range, decimals, accept_current, round_edit);
+        let typed = self.value_text_field(id, value_text, *value, decimals, accept_current, round_edit);
 
         let track_line = self.take(TRACK_LINE);
         let center_y = track_line.top() + TRACK_CENTER;
