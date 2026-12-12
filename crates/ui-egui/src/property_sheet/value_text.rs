@@ -26,7 +26,7 @@ impl super::PropertySheet<'_> {
     pub(super) fn start_typing(&mut self, field_id: Id, text: String) {
         let mut editor = TextEditState::default();
         editor.cursor.set_char_range(Some(egui::text::CCursorRange::select_all_str(&text)));
-        self.keep_typing(field_id, ValueTextDraft { original: text.clone(), text, editor });
+        self.keep_typing(field_id, ValueTextDraft { original: text.clone(), text, edited: false, editor });
         self.ui.memory_mut(|memory| memory.request_focus(field_id));
     }
 
@@ -80,6 +80,7 @@ impl super::PropertySheet<'_> {
 
         // Keep selection and undo history with the draft instead of egui's persistent widget data
         child.data_mut(|data| data.remove::<TextEditState>(field_id));
+        draft.edited |= output.response.response.changed();
         draft.editor = output.state;
         output.response.response
     }

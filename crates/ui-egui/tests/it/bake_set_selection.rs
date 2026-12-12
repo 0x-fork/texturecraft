@@ -236,6 +236,14 @@ fn confirming_a_mixed_rounded_slider_preserves_the_active_value_and_rounds_edits
     assert_eq!(spreads(&harness), [12.4, 12.4, 12.4, 17.0]);
 
     click(&mut harness, Role::Label, "Spread Angle value");
+    harness.state_mut().session.doc.project.texture_sets[0].bake.maps.ao.parameters.rays.spread = 30.0;
+    harness.event(Event::Text("12".into()));
+    harness.run_steps(1);
+    harness.key_press(Key::Enter);
+    harness.run_steps(3);
+    assert_eq!(spreads(&harness), [12.0, 12.0, 12.0, 17.0]);
+
+    click(&mut harness, Role::Label, "Spread Angle value");
     harness.event(Event::Text("23.6".into()));
     harness.key_press(Key::Enter);
     harness.run_steps(3);

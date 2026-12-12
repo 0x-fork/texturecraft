@@ -363,7 +363,7 @@ impl PropertySheet<'_> {
         // Confirming a mixed value with Enter applies it to the other selected items
         let confirmed = accept_current
             && self.ui.input(|input| input.raw.events.iter().any(|event| matches!(event, egui::Event::Key { key: egui::Key::Enter, pressed: true, .. })));
-        if untouched || typed_text == seeded() {
+        if (untouched || typed_text == seeded()) && !(confirmed && draft.edited) {
             return confirmed.then_some(value);
         }
 
