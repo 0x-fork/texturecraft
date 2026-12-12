@@ -189,24 +189,19 @@ pub fn load(app: &mut TextureCraftApp, name: &str, bytes: Vec<u8>) {
     }
 }
 
-/// A file dropped on the window: images import as resources, anything else opens.
+/// A file dropped on the window. Loose desktop images go through Import Resources.
 pub fn dropped(app: &mut TextureCraftApp, ctx: &egui::Context, file: &egui::DroppedFileHandle) {
     #[cfg(not(target_arch = "wasm32"))]
     {
         let _ = ctx;
         let path = file.path();
         let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
-        let path = path.display().to_string();
         if MATERIAL_EXTS.contains(&ext.as_str()) {
-            app.run("material.load", serde_json::json!({ "path": path }));
+            app.run("material.load", serde_json::json!({ "path": path.display().to_string() }));
         } else if IMAGE_EXTS.contains(&ext.as_str()) {
-            if let Some(r) = app.run("resource.import", serde_json::json!({ "path": path })) {
-                let name = r.get("name").and_then(|n| n.as_str()).unwrap_or_default().to_string();
-                app.ui.dock.focus(crate::docking::Panel::Assets);
-                app.toast(trf("Imported {name}", &[("name", &name)]), false);
-            }
+            crate::import_resources::queue_dropped_image(app, path);
         } else {
-            crate::windows::open_path(app, &path);
+            crate::windows::open_path(app, &path.display().to_string());
         }
     }
     #[cfg(target_arch = "wasm32")]

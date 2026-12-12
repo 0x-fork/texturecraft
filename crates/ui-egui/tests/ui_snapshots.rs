@@ -273,7 +273,9 @@ fn pbr_drop_candidates_and_project_replacement() {
     harness.input_mut().dropped_files = files.iter().cloned().map(dropped_path::handle).collect();
     harness.run_steps(1);
     assert!(harness.state().pbr_import.is_some());
-    assert!(harness.state().session.doc.resources.keys().any(|name| name.contains("reference.png")));
+    let pending = harness.state().ui.windows.import_resources.as_ref().expect("loose image queued for Import Resources");
+    assert_eq!(pending.rows.iter().map(|row| &row.path).collect::<Vec<_>>(), [&files[2]]);
+    assert!(!harness.state().session.doc.resources.keys().any(|name| name.contains("reference.png")));
     assert!(!harness.state().session.doc.resources.keys().any(|name| name.contains("m_albedo")));
     harness.run_steps(3);
     assert!(harness.query_by_label("2 files ignored").is_none());

@@ -3,6 +3,7 @@
 //! documents as fill layers.
 
 use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use egui::{Key, Modifiers};
@@ -34,22 +35,47 @@ const SECTION_GAP_POINTS: f32 = 8.0;
 
 /// Opens the window with an empty list (an open window stays as it is)
 pub(crate) fn open(app: &mut TextureCraftApp) {
+    app.ui.windows.project_config = None;
+    dialog_for_project(app);
+}
+
+fn dialog_for_project(app: &mut TextureCraftApp) -> &mut ImportResources {
     static NEXT_OPENING_ID: AtomicU64 = AtomicU64::new(1);
 
-    app.ui.windows.project_config = None;
-    if app.ui.windows.import_resources.is_none() {
-        app.ui.windows.import_resources = Some(ImportResources {
-            project: app.session.project_id,
-            opening_id: NEXT_OPENING_ID.fetch_add(1, Ordering::Relaxed),
-            ..ImportResources::default()
-        });
+    let project = app.session.project_id;
+    let dialog = &mut app.ui.windows.import_resources;
+    if dialog.as_ref().is_some_and(|window| window.project != project) {
+        *dialog = None;
     }
+
+    dialog.get_or_insert_with(|| ImportResources { project, opening_id: NEXT_OPENING_ID.fetch_add(1, Ordering::Relaxed), ..ImportResources::default() })
+}
+
+/// Queue a loose desktop image in the same window as the native picker
+pub(crate) fn queue_dropped_image(app: &mut TextureCraftApp, path: &Path) {
+    if !app.session.project_open {
+        app.toast(tr("No project is open"), true);
+        return;
+    }
+
+    let window = dialog_for_project(app);
+    window.filter = None;
+    add_path(window, path.to_path_buf(), ResourceUsage::Texture);
+}
+
+fn add_path(window: &mut ImportResources, path: PathBuf, usage: ResourceUsage) {
+    if window.rows.iter().any(|row| row.path == path) {
+        return;
+    }
+
+    window.rows.push(ImportRow { id: window.next_row, path, prefix: String::new(), usage });
+    window.next_row += 1;
 }
 
 /// The keys of the open window: Escape closes it, Enter imports unless a text field or button had
 /// the keyboard. An open dropdown takes both first.
 pub(crate) fn keys_in(app: &mut TextureCraftApp, input: &mut egui::InputState, nothing_focused: bool, popup_open: bool) {
-    if popup_open {
+    if popup_open || app.pbr_import.is_some() {
         return;
     }
 
@@ -112,6 +138,11 @@ fn click_row(window: &mut ImportResources, visible: &[u64], id: u64, modifiers: 
 }
 
 pub(crate) fn show(app: &mut TextureCraftApp, ctx: &egui::Context) {
+    // Let the active form finish before showing images queued by an external drop
+    if app.pbr_import.is_some() || app.ui.windows.project_config.is_some() {
+        return;
+    }
+
     let Some(mut window) = app.ui.windows.import_resources.take() else { return };
 
     // Files chosen for another project cannot be imported here
@@ -290,12 +321,7 @@ pub(crate) fn show(app: &mut TextureCraftApp, ctx: &egui::Context) {
             let Some(stored) = app.ui.windows.import_resources.as_mut().filter(|stored| stored.opening_id == opening_id) else { return };
 
             for path in paths {
-                if stored.rows.iter().any(|row| row.path == path) {
-                    continue;
-                }
-
-                stored.rows.push(ImportRow { id: stored.next_row, path, prefix: String::new(), usage: ResourceUsage::Undefined });
-                stored.next_row += 1;
+                add_path(stored, path, ResourceUsage::Undefined);
             }
         });
     }

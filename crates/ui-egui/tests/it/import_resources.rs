@@ -12,6 +12,9 @@ use texturecraft_ui_egui::file_dialogs::{Answer, Request};
 
 use super::temp_dir::TempDir;
 
+#[path = "../ui_snapshots/dropped_path.rs"]
+mod dropped_path;
+
 const TITLE: &str = "Import Resources";
 /// The prefix field's tooltip, which is its accessible label.
 const PREFIX_HINT: &str = "Put in front of the resource's name. Characters other than letters, digits and _ . - become _";
@@ -106,6 +109,81 @@ fn added_files_are_listed_and_import_keeps_their_names() {
     click(&mut h, "Import");
     assert!(!is_open(&h));
     assert_eq!(resources(&h), ["bluenoise.png", "scratch.png"]);
+}
+
+#[test]
+fn dropped_images_wait_for_a_usage_and_merge_into_the_open_dialog() {
+    let dir = TempDir::new("import-resources-drop");
+    let alpha = png(&dir, "brush.PNG");
+    let texture = png(&dir, "reference.png");
+    let mut h = app();
+
+    h.input_mut().dropped_files = vec![dropped_path::handle(alpha.clone())];
+    h.run_steps(3);
+
+    assert!(is_open(&h));
+    assert!(h.query_by_label("brush.PNG").is_some());
+    assert!(resources(&h).is_empty());
+    combos(&h, "texture").next().expect("dropped images default to texture").click();
+    h.run_steps(3);
+    h.get_by_label("alpha").click();
+    h.run_steps(3);
+
+    h.input_mut().dropped_files = vec![dropped_path::handle(alpha), dropped_path::handle(texture)];
+    h.run_steps(3);
+
+    assert!(h.query_by_label("reference.png").is_some());
+    assert!(combos(&h, "All files (2)").next().is_some(), "the second drop adds only the new file");
+    assert!(resources(&h).is_empty());
+
+    click(&mut h, "Import");
+
+    assert_eq!(resources(&h), ["brush.PNG", "reference.png"]);
+    assert_eq!(h.state().session.tool.brush.alpha_image.as_deref(), Some("brush.PNG"));
+}
+
+#[test]
+fn a_mixed_drop_shows_pbr_first_and_queues_only_the_loose_image() {
+    let dir = TempDir::new("import-resources-mixed-drop");
+    let files = [png(&dir, "m_albedo.png"), png(&dir, "m_roughness.png"), png(&dir, "reference.png")];
+    let mut h = app();
+
+    h.input_mut().dropped_files = files.into_iter().map(dropped_path::handle).collect();
+    h.run_steps(3);
+
+    assert!(h.query_by_label("Import PBR Textures").is_some());
+    assert!(!is_open(&h));
+    assert!(resources(&h).is_empty());
+
+    click(&mut h, "Cancel");
+
+    assert!(is_open(&h));
+    assert!(h.query_by_label("reference.png").is_some());
+    assert!(combos(&h, "All files (1)").next().is_some(), "recognized PBR maps belong to their own dialog");
+
+    click(&mut h, "Cancel");
+    assert!(resources(&h).is_empty());
+}
+
+#[test]
+fn a_drop_preserves_pending_project_configuration() {
+    let dir = TempDir::new("import-resources-project-config");
+    let mut h = app();
+    let ctx = h.ctx.clone();
+    texturecraft_ui_egui::menus::invoke(h.state_mut(), &ctx, "ui.projectConfig");
+    h.state_mut().ui.windows.project_config.as_mut().unwrap().draft_name = Some("Pending name".into());
+    h.run_steps(3);
+
+    h.input_mut().dropped_files = vec![dropped_path::handle(png(&dir, "reference.png"))];
+    h.run_steps(3);
+
+    assert_eq!(h.state().ui.windows.project_config.as_ref().unwrap().draft_name.as_deref(), Some("Pending name"));
+    assert!(!is_open(&h));
+
+    click(&mut h, "Cancel");
+    assert!(is_open(&h));
+    assert!(h.query_by_label("reference.png").is_some());
+    assert!(resources(&h).is_empty());
 }
 
 #[test]
