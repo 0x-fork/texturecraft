@@ -307,6 +307,39 @@ fn brush_toggles_preserve_the_chosen_symmetry_axes() {
 }
 
 #[test]
+fn ctrl_alt_can_start_panning_during_a_primary_tool_drag_in_either_view() {
+    for layout in [ViewLayout::Only2D, ViewLayout::Only3D] {
+        let (mut h, view) = app();
+        h.state_mut().ui.layout = layout;
+        h.run_steps(4);
+        let pos = start(view);
+        let button = PointerButton::Primary;
+        h.hover_at(pos);
+        h.run_steps(2);
+        h.event(Event::PointerButton { pos, button, pressed: true, modifiers: Modifiers::NONE });
+        h.run_steps(2);
+        h.hover_at(pos + vec2(12.0, 0.0));
+        h.run_steps(2);
+        let camera = h.state().session.camera;
+        let pan = h.state().ui.uv_pan;
+        let modifiers = Modifiers::CTRL | Modifiers::COMMAND | Modifiers::ALT;
+        h.event(Event::ModifiersChanged(modifiers));
+        h.run_steps(2);
+        let end = pos + vec2(80.0, 30.0);
+        h.hover_at(end);
+        h.run_steps(2);
+        h.event(Event::PointerButton { pos: end, button, pressed: false, modifiers });
+        h.run_steps(2);
+        if layout == ViewLayout::Only2D {
+            assert_ne!(h.state().ui.uv_pan, pan);
+        } else {
+            assert_ne!(h.state().session.camera.target, camera.target);
+            assert_eq!(h.state().session.camera.yaw, camera.yaw);
+        }
+    }
+}
+
+#[test]
 fn ctrl_alt_left_pans_the_3d_camera_and_neither_orbits_it_nor_adjusts_the_brush() {
     let (mut harness, _) = app();
     harness.state_mut().ui.layout = ViewLayout::Only3D;

@@ -11,13 +11,32 @@ pub(super) struct Routing {
     pub active: Option<(Mouse, Button)>,
     // Index by pointer moves since focused widgets may consume key events before dispatch
     pub commands: Vec<(usize, &'static str)>,
+    command_view: Option<Id>,
+    after_edit: bool,
 }
 
 impl Bindings {
+    /// Let the editor handle focus loss before a command can hide or replace it
+    pub(crate) fn focus_clicked_view(&mut self, ctx: &Context) {
+        if let Some(view) = self.routing.command_view.take() {
+            ctx.memory_mut(|memory| memory.request_focus(view));
+            self.routing.after_edit = true;
+        }
+    }
+
+    pub(crate) fn take_editing_clicks(&mut self) -> Vec<&'static str> {
+        if !std::mem::take(&mut self.routing.after_edit) {
+            return Vec::new();
+        }
+        self.routing.commands.drain(..).map(|(_, id)| id).collect()
+    }
+
     pub(crate) fn route_buttons(&mut self, ctx: &Context, input: &mut RawInput, blocked: bool) {
         let platform = craft_keymap::egui::platform(ctx);
         let routing = &mut self.routing;
         routing.commands.clear();
+        routing.command_view = None;
+        routing.after_edit = false;
         if routing.pressed.iter().all(Option::is_none) {
             routing.active = None;
         }
@@ -45,34 +64,39 @@ impl Bindings {
                     } else {
                         // Native integrations report modifiers as both held keys and modifier flags
                         let mut keys = held.iter().copied().filter(|key| craft_keymap::Key::from_egui(*key).is_some());
-                        let mut chord = Button { button: *button, mods: Mods::from_egui(modifiers, platform), key: keys.next() };
+                        let raw = Button { button: *button, mods: Mods::from_egui(modifiers, platform), key: keys.next() };
                         let single = keys.next().is_none();
+                        let chord = raw.normalized(self.dispatcher.layout());
                         let route = if recording {
-                            ctx.data_mut(|data| data.insert_temp(capture_id.with("button"), (single && chord.fits()).then_some(chord)));
+                            ctx.data_mut(|data| data.insert_temp(capture_id.with("button"), (single && raw.fits()).then_some(chord)));
                             Some(Route::Consume)
-                        } else if blocked
-                            || egui::Popup::is_any_open(ctx)
-                            || ctx.memory(|memory| memory.top_modal_layer().is_some())
-                            || ![crate::viewport::view_3d_id(), crate::viewport::view_2d_id()].into_iter().any(|id| {
-                                ctx.read_response(id).is_some_and(|view| view.interact_rect.contains(*pos) && ctx.layer_id_at(*pos) == Some(view.layer_id))
-                            })
-                        {
+                        } else if blocked || egui::Popup::is_any_open(ctx) || ctx.memory(|memory| memory.top_modal_layer().is_some()) {
                             None
-                        } else if let Some((_, id)) = self.commands.iter().find(|(key, _)| *key == chord && single) {
-                            routing.commands.push((moves, *id));
-                            Some(Route::Consume)
+                        } else if let Some(view) = [crate::viewport::view_3d_id(), crate::viewport::view_2d_id()].into_iter().find(|id| {
+                            ctx.read_response(*id).is_some_and(|view| view.interact_rect.contains(*pos) && ctx.layer_id_at(*pos) == Some(view.layer_id))
+                        }) {
+                            if let Some((_, id)) = self.commands.iter().find(|(key, _)| single && (*key == chord || *key == raw)) {
+                                routing.command_view = Some(view);
+                                routing.commands.push((moves, *id));
+                                Some(Route::Consume)
+                            } else {
+                                // Unrelated held keys still allow a click with its original modifiers
+                                let find = |button| {
+                                    Mouse::ALL.into_iter().find(|action| self.mouse[*action as usize].contains(&button)).map(|action| (action, button))
+                                };
+                                routing.active = if raw.key.is_none() {
+                                    find(raw)
+                                } else {
+                                    let exact = if single { find(chord).or_else(|| if chord != raw { find(raw) } else { None }) } else { None };
+                                    exact.or_else(|| find(Button { key: None, ..raw }))
+                                };
+                                routing.active.map(|(action, _)| Route::View(action)).or_else(|| {
+                                    // Keep unassigned primary/secondary buttons from still using the old tool
+                                    (raw.mods.is_none() && matches!(raw.button, Primary | Secondary)).then_some(Route::Consume)
+                                })
+                            }
                         } else {
-                            // An unrelated held key (e.g. a temporary brush mode) still allows the normal click
-                            let find = |chord| Mouse::ALL.into_iter().find(|action| self.mouse[*action as usize].contains(&chord));
-                            let action = single.then(|| find(chord)).flatten().or_else(|| {
-                                chord.key = None;
-                                find(chord)
-                            });
-                            routing.active = action.map(|action| (action, chord));
-                            action.map(Route::View).or_else(|| {
-                                // Keep unassigned primary/secondary buttons from still using the old tool
-                                (chord.mods.is_none() && matches!(chord.button, Primary | Secondary)).then_some(Route::Consume)
-                            })
+                            None
                         };
                         *slot = route;
                         route

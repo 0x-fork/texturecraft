@@ -1678,6 +1678,7 @@ impl eframe::App for TextureCraftApp {
         }
 
         windows::show(self, &ctx);
+        menus::after_edit(self, &ctx);
 
         // After every drop target has said whether it takes the dragged asset
         shelf_drag_ghost::show(&ctx);

@@ -520,12 +520,17 @@ fn effect_command<'a>(app: &TextureCraftApp, id: &'a str) -> &'a str {
 
 /// Runs the commands bound to the keys pressed this frame, with no widget but the viewport focused, outside key capture
 pub fn shortcuts(app: &mut TextureCraftApp, ctx: &egui::Context) {
-    if app.ui.windows.editing_shortcuts() || crate::keymap::capturing(ctx) || crate::framework::widget_has_keyboard(ctx) {
+    if app.ui.windows.editing_shortcuts() || crate::keymap::capturing(ctx) {
         return;
     }
 
     #[cfg(not(target_arch = "wasm32"))]
     if crate::updates_ui::blocks_input(app) {
+        return;
+    }
+
+    if crate::framework::widget_has_keyboard(ctx) {
+        app.bindings.focus_clicked_view(ctx);
         return;
     }
 
@@ -652,6 +657,14 @@ pub fn shortcuts(app: &mut TextureCraftApp, ctx: &egui::Context) {
 
     for id in &commands_to_invoke {
         run_shortcut(app, ctx, id);
+    }
+}
+
+/// A viewport click that ended a text edit should run without dispatching any keys typed into the field
+pub(crate) fn after_edit(app: &mut TextureCraftApp, ctx: &egui::Context) {
+    for id in app.bindings.take_editing_clicks() {
+        run_shortcut(app, ctx, id);
+        ctx.request_repaint();
     }
 }
 

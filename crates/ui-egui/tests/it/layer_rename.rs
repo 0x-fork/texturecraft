@@ -46,6 +46,27 @@ fn enter_renames_and_undo_works_afterwards() {
 }
 
 #[test]
+fn a_bound_viewport_click_finishes_renaming_without_dispatching_typed_keys() {
+    let (mut h, layer) = harness();
+    h.state_mut().ui.keymap.insert("ui.hideUi".into(), "F7\nShift+LMB".into());
+    start(&mut h, layer, "Clicked the viewport");
+    let pos = h.state().viewport_rect.center();
+    h.hover_at(pos);
+    h.run_steps(2);
+    assert!(h.state().ui.rename.is_some());
+    h.input_mut().events.push(egui::Event::Key { key: Key::F7, physical_key: None, pressed: true, modifiers: Modifiers::NONE, repeat: false });
+    h.input_mut().events.push(egui::Event::Key { key: Key::F7, physical_key: None, pressed: false, modifiers: Modifiers::NONE, repeat: false });
+    for pressed in [true, false] {
+        h.event(egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Modifiers::SHIFT });
+        h.run_steps(2);
+    }
+    assert!(h.state().ui.hide_ui, "only the click toggles the UI");
+    assert!(h.state().ui.rename.is_none());
+    assert_eq!(name(&h, layer), "Clicked the viewport");
+    assert!(h.ctx.memory(|memory| memory.has_focus(texturecraft_ui_egui::viewport::view_3d_id())));
+}
+
+#[test]
 fn a_click_elsewhere_renames() {
     let (mut h, layer) = harness();
     start(&mut h, layer, "Clicked away");

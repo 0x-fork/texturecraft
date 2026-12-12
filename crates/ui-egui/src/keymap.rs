@@ -421,6 +421,7 @@ impl Bindings {
         if let Some((active, mut chord)) = self.routing.active {
             // Only a plain tool drag can hand off to the camera when a modifier is pressed
             if active == Mouse::Tool && chord.key.is_none() && chord.mods.is_none() && !mods.is_none() {
+                chord.button = active.spec(platform).2;
                 chord.mods = mods;
                 return self.mouse[action as usize].contains(&chord);
             }
@@ -429,12 +430,23 @@ impl Bindings {
         self.mouse[action as usize].iter().any(|button| button.key.is_none() && button.mods == mods && button.button == action.spec(platform).2)
     }
 
+    /// A drag keeps its delivered button across a tool-to-camera handoff. When a popup
+    /// receives the press first, match the viewport's unmodified button identities instead
+    pub(crate) fn pan_button(&self, held: egui::Modifiers) -> Option<egui::PointerButton> {
+        let platform = self.map.platform();
+        if let Some((active, _)) = self.routing.active {
+            return self.mouse(Mouse::Translate, held).then(|| active.spec(platform).2);
+        }
+        let mods = Mods::from_egui(&held, platform);
+        self.mouse[Mouse::Translate as usize].iter().find(|button| button.key.is_none() && button.mods == mods).map(|button| button.button)
+    }
+
     pub(crate) fn stencil_action(&self, shift: bool) -> Option<Mouse> {
         let (active, mut chord) = self.routing.active?;
         if matches!(active, Mouse::StencilRotate | Mouse::StencilSnap) && shift != chord.mods.shift {
             chord.mods.shift = shift;
             let other = if active == Mouse::StencilSnap { Mouse::StencilRotate } else { Mouse::StencilSnap };
-            if self.mouse[other as usize].contains(&chord) {
+            if self.mouse[other as usize].contains(&chord.normalized(self.dispatcher.layout())) {
                 return Some(other);
             }
         }
@@ -1066,6 +1078,10 @@ mod tests {
         keys.routing.active = Some(start(Mouse::Tool, "LMB"));
         assert!(keys.mouse(Mouse::Rotate, Modifiers::ALT));
 
+        keys.routing.active = Some(start(Mouse::Tool, "RMB"));
+        assert!(keys.mouse(Mouse::Rotate, Modifiers::ALT));
+        assert!(!keys.mouse(Mouse::Zoom, Modifiers::ALT));
+
         keys.routing.active = Some(start(Mouse::StencilRotate, "S+LMB"));
         assert_eq!(keys.stencil_action(true), Some(Mouse::StencilSnap));
         keys.routing.active = Some(start(Mouse::StencilSnap, "Shift+S+LMB"));
@@ -1073,6 +1089,24 @@ mod tests {
         keys.sync(&Keymap::from([("mouse.stencil.snap".into(), "K+RMB".into())]), Platform::Windows);
         keys.routing.active = Some(start(Mouse::StencilRotate, "S+LMB"));
         assert_eq!(keys.stencil_action(true), Some(Mouse::StencilRotate));
+    }
+
+    #[test]
+    fn shift_used_to_type_the_stencil_key_does_not_change_the_drag() {
+        let ctx = egui::Context::default();
+        let _ = ctx.run_ui(Default::default(), |ui| {
+            ui.interact(ui.max_rect(), crate::viewport::view_3d_id(), egui::Sense::click_and_drag());
+        });
+        let mut keys = bindings_for(&Keymap::from([("ui.hold.stencil".into(), "Colon".into())]));
+        for (button, expected) in [(egui::PointerButton::Secondary, Mouse::StencilScale), (egui::PointerButton::Primary, Mouse::StencilRotate)] {
+            let mut input = egui::RawInput::default();
+            input.events = vec![
+                press_at(Key::Colon, Key::Semicolon, Modifiers::SHIFT),
+                Event::PointerButton { pos: egui::pos2(30.0, 30.0), button, pressed: true, modifiers: Modifiers::SHIFT },
+            ];
+            keys.route_buttons(&ctx, &mut input, false);
+            assert_eq!(keys.stencil_action(true), Some(expected));
+        }
     }
 
     #[test]

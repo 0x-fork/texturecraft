@@ -55,6 +55,17 @@ impl Button {
         parts.join(if platform.is_some() { " + " } else { "+" })
     }
 
+    /// Shift used to type a symbol is part of that symbol, just as in a keyboard shortcut
+    pub(super) fn normalized(mut self, layout: &craft_keymap::Layout) -> Self {
+        if let Some(key) = self.key.and_then(craft_keymap::Key::from_egui)
+            && let Some(chord) = layout.resolve(&craft_keymap::KeyInput::new(self.mods).with_typed(key))
+        {
+            self.key = Some(chord.key.to_egui());
+            self.mods = chord.mods;
+        }
+        self
+    }
+
     pub(super) fn fits(self) -> bool {
         fits(self.mods, 1 + usize::from(self.key.is_some()))
     }

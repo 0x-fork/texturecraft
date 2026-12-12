@@ -904,8 +904,9 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
     let active = |gesture| app.bindings.mouse(gesture, modifiers);
     let snap_orbit = active(Mouse::SnapRotate);
     let rotating = active(Mouse::Rotate) || snap_orbit;
-    let pan_left = mac && active(Mouse::Translate);
-    let pan_middle = !mac && active(Mouse::Translate);
+    let pan = app.bindings.pan_button(modifiers);
+    let pan_left = pan == Some(PointerButton::Primary);
+    let pan_middle = !mac && (pan == Some(PointerButton::Middle) || modifiers.is_none());
     let zoom = active(Mouse::Zoom);
     let environment = active(Mouse::Environment);
     let texture_set = active(Mouse::TextureSet);
@@ -941,9 +942,7 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
     } else if mac && zoom && response.dragged_by(PointerButton::Middle) {
         app.camera_glide = None;
         app.session.camera.zoom(-delta.y * DRAG_ZOOM_PER_POINT * app.ui.prefs.drag_zoom_scale());
-    } else if (pan_middle || !mac && modifiers.is_none()) && response.dragged_by(PointerButton::Middle)
-        || pan_left && response.dragged_by(PointerButton::Primary)
-    {
+    } else if pan_middle && response.dragged_by(PointerButton::Middle) || pan_left && response.dragged_by(PointerButton::Primary) {
         // Ctrl+Alt+left or Command+Option+left pans like the middle button
         app.camera_glide = None;
         app.session.camera.pan(delta.x / size.y, delta.y / size.y);
@@ -1178,6 +1177,8 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
 
     let projection_drag = frame_drag || holding;
     let plane_pick = !popup
+        && !navigating_left
+        && !adjusting
         && !stencil_held
         && !clone_held
         && !pick_held
@@ -2427,8 +2428,9 @@ fn view_2d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
     let modifiers = ui.input(|input| input.modifiers);
     let mac = craft_keymap::egui::platform(ui.ctx()).is_mac();
     let active = |gesture| app.bindings.mouse(gesture, modifiers);
-    let pan_left = mac && active(Mouse::Translate);
-    let pan_middle = !mac && active(Mouse::Translate);
+    let pan = app.bindings.pan_button(modifiers);
+    let pan_left = pan == Some(PointerButton::Primary);
+    let pan_middle = !mac && (pan == Some(PointerButton::Middle) || modifiers.is_none());
     let snap_orbit = active(Mouse::SnapRotate);
     let rotating = active(Mouse::Rotate) || snap_orbit;
     let clone_held = clone_source_key(app, ui);
@@ -2444,7 +2446,7 @@ fn view_2d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
     let delta = ui.input(|input| input.pointer.delta());
     let middle = response.dragged_by(PointerButton::Middle);
     let primary_pan = navigating_left && pan_left && response.dragged_by(PointerButton::Primary);
-    if ((pan_middle || !mac && modifiers.is_none()) && middle) || primary_pan {
+    if (pan_middle && middle) || primary_pan {
         app.ui.uv_pan[0] += delta.x / size.x * 2.0;
         app.ui.uv_pan[1] -= delta.y / size.y * 2.0;
     }
