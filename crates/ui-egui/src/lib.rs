@@ -77,6 +77,7 @@ mod gpu_port_gate;
 pub mod gpu_reset;
 mod gray_slider;
 mod grid_tile;
+mod held_dialogs;
 #[cfg(not(target_arch = "wasm32"))]
 mod high_poly_job;
 mod histogram_cache;

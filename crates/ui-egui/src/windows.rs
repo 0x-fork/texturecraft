@@ -32,6 +32,7 @@ pub fn show(app: &mut TextureCraftApp, ctx: &egui::Context) {
     reset_ui(app, ctx);
     crate::named_layouts::show(app, ctx);
     crate::generator_preview_window::show(app, ctx);
+    crate::held_dialogs::HeldDialogs::stack(ctx);
 }
 
 /// Window ▸ Reset UI asks first: Escape closes the question, Enter answers Reset.
@@ -227,8 +228,17 @@ pub(crate) fn window<'a>(id: &str, title: &str, open: &'a mut bool) -> egui::Win
         .default_width(300.0)
 }
 
-/// A movable, resizable dialog, initially centered; `id` keeps its place across UI languages.
+/// A movable, resizable dialog, initially centered; `id` keeps its place across UI languages. The rest of the
+/// interface waits for it while it is open ([`HeldDialogs::hold`](crate::held_dialogs::HeldDialogs::hold)).
 pub(crate) fn dialog<'a>(ctx: &egui::Context, id: &str, title: &str, open: &'a mut bool) -> egui::Window<'a> {
+    if *open {
+        crate::held_dialogs::HeldDialogs::hold(ctx, id);
+    }
+    tool_dialog(ctx, id, title, open)
+}
+
+/// A [`dialog`] that works beside the interface, which goes on taking input (the Resources Updater).
+pub(crate) fn tool_dialog<'a>(ctx: &egui::Context, id: &str, title: &str, open: &'a mut bool) -> egui::Window<'a> {
     egui::Window::new(title.to_owned())
         .id(egui::Id::unique(id))
         .open(open)

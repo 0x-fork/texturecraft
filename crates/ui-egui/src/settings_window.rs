@@ -85,6 +85,8 @@ pub(crate) fn show(app: &mut TextureCraftApp, ctx: &egui::Context) {
     crate::keymap::follow(&mut app.settings_bindings, &draft.keymap, ctx);
     let shortcut_conflict = crate::keymap::has_conflict(&app.settings_bindings);
 
+    // OK and Cancel answer it, so the rest of the interface waits as for a dialog
+    crate::held_dialogs::HeldDialogs::hold(ctx, "settings");
     crate::windows::window("settings", tr("Settings"), &mut open)
         .default_size(vec2(content_width + frame_width, page_height + WINDOW_CHROME_HEIGHT_POINTS))
         .show(ctx, |ui| {

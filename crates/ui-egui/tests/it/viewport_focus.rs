@@ -217,10 +217,11 @@ fn hold_and_right_drag(h: &mut AppHarness, key: Key) {
 #[test]
 fn escape_and_enter_answer_a_question_with_a_view_focused() {
     for (key, reset) in [(Key::Escape, false), (Key::Enter, true)] {
+        // The question opens over the focused view, which takes no focus while it waits
         let mut h = harness(sample(), ViewLayout::Only3D);
+        focus(&mut h, view_3d_id());
         h.state_mut().ui.windows.confirm_reset_ui = true;
         h.run_steps(3);
-        focus(&mut h, view_3d_id());
         press(&mut h, Modifiers::NONE, key);
         assert!(!h.state().ui.windows.confirm_reset_ui, "{key:?} answers the question");
         assert_eq!(h.state().ui.layout == ViewLayout::Split, reset, "only Enter resets the layout");

@@ -522,8 +522,13 @@ pub fn shortcuts(app: &mut TextureCraftApp, ctx: &egui::Context) {
 
     let nothing_focused = !crate::framework::widget_has_keyboard(ctx);
 
-    // A dialog closes on Escape itself
-    let modal_open = ctx.memory(|memory| memory.top_modal_layer().is_some());
+    // A modal (egui's own, or one of our dialogs) holds the keys; egui's modals close on Escape themselves
+    let any_modal = ctx.memory(|memory| memory.top_modal_layer().is_some());
+    let dialog = crate::held_dialogs::HeldDialogs::top(ctx);
+    let modal_open = any_modal && dialog.is_none();
+
+    // Export textures answers its own keys further down; any other dialog leaves them to its own buttons
+    let other_dialog = dialog.is_some_and(|layer| layer != crate::held_dialogs::HeldDialogs::layer(crate::export_window::DIALOG_ID));
     let over_set_list = crate::texture_set_list::pointer_over(ctx);
     let mut set_list_keys = (false, false);
     let log_copies = crate::log_panel::takes_copy(app, ctx);
@@ -546,12 +551,13 @@ pub fn shortcuts(app: &mut TextureCraftApp, ctx: &egui::Context) {
         }
 
         // Keep the texture set list's shortcuts inactive behind a dialog
-        if over_set_list && !modal_open {
+        if over_set_list && !any_modal {
             let menu = input.consume_key(Modifiers::SHIFT, Key::F10) || input.consume_key(Modifiers::NONE, Key::Menu);
             set_list_keys = (input.consume_key(Modifiers::NONE, Key::F2), menu);
         }
 
-        let commands = app.bindings.dispatch(input);
+        // Nothing behind a modal runs from a shortcut
+        let commands = if any_modal { Vec::new() } else { app.bindings.dispatch(input) };
         for copy in copies {
             if !input.events.contains(&copy) {
                 input.events.push(copy);
@@ -586,6 +592,8 @@ pub fn shortcuts(app: &mut TextureCraftApp, ctx: &egui::Context) {
             crate::import_resources::keys_in(app, input, nothing_focused, popup_open);
         } else if popup_open || modal_open || export_input_active {
             // The open list, dialog or export input handles the key
+        } else if other_dialog {
+            // The interface behind the dialog waits for its answer
         } else if escape_is_free && app.layer_pick_list.is_some() && input.consume_key(Modifiers::NONE, Key::Escape) {
             // The list opens over an armed eyedropper or point pick, so it closes first
             app.layer_pick_list = None;
