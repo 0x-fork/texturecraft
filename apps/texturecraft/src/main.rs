@@ -237,6 +237,8 @@ struct Shell {
     exit_hook: Option<Box<dyn FnOnce()>>,
     /// The pen reader for the main window (craft-tablet); `None` without a window.
     tablet: Option<craft_tablet::egui::Tablet>,
+    #[cfg(windows)]
+    pen_contacts: texturecraft_ui_egui::framework::PenContacts,
     /// The options a restart after a driver reset starts with ([`launch_options`])
     restart_options: Vec<OsString>,
     restart_host: Box<dyn gpu_restart::RestartHost>,
@@ -274,8 +276,10 @@ impl eframe::App for Shell {
     }
 
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
-        // The pen first: its pressure (the frame's pen force, not a touch) and, on native Wayland, its pointer input reach the app's hook
+        // Deliver pen pressure and Wayland pointer input before the app handles input
         if let Some(tablet) = self.tablet.as_mut() {
+            #[cfg(windows)]
+            self.pen_contacts.mark_input(raw);
             tablet.raw_input_hook(ctx, raw);
         }
 
@@ -631,6 +635,8 @@ fn main() {
                 window_frame: frame_guard,
                 exit_hook: Some(Box::new(finish_at_exit)),
                 tablet: Some(tablet),
+                #[cfg(windows)]
+                pen_contacts: Default::default(),
                 restart_options,
                 restart_host,
             }))
@@ -868,6 +874,8 @@ mod tests {
             window_frame: None,
             exit_hook: None,
             tablet: None,
+            #[cfg(windows)]
+            pen_contacts: Default::default(),
             restart_options: Vec::new(),
             restart_host: Box::new(gpu_restart::SystemRestart { controlled: true }),
         });
