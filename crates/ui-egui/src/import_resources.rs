@@ -6,6 +6,7 @@ use std::collections::{BTreeSet, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use egui::text_edit::TextEditState;
 use egui::{Key, Modifiers};
 use serde_json::json;
 
@@ -16,6 +17,8 @@ use crate::state::{ImportResources, ImportRow, ResourceUsage};
 use crate::web_files::{IMAGE_EXTS, MATERIAL_EXTS};
 use crate::widgets::primary_button;
 use crate::windows::MATERIALX_EXT;
+
+type PrefixEditors = egui::cache::FramePublisher<egui::Id, TextEditState>;
 
 /// Width of the window
 const WINDOW_WIDTH_POINTS: f32 = 640.0;
@@ -51,15 +54,19 @@ fn dialog_for_project(app: &mut TextureCraftApp) -> &mut ImportResources {
     dialog.get_or_insert_with(|| ImportResources { project, opening_id: NEXT_OPENING_ID.fetch_add(1, Ordering::Relaxed), ..ImportResources::default() })
 }
 
-/// Queue loose desktop images in the same window as the native picker
-pub(crate) fn queue_dropped_images(app: &mut TextureCraftApp, paths: Vec<PathBuf>) {
+/// Queue loose desktop images, announcing at most one rejection across the drop's image groups
+pub(crate) fn queue_dropped_images(app: &mut TextureCraftApp, paths: Vec<PathBuf>, rejection_announced: &mut bool) {
     if paths.is_empty() {
         return;
     }
 
     if !app.session.project_open {
-        app.toast(tr("No project is open"), true);
-        app.announce_latest_toast();
+        if !*rejection_announced {
+            app.toast(tr("No project is open"), true);
+            app.announce_latest_toast();
+            *rejection_announced = true;
+        }
+
         return;
     }
 
@@ -179,6 +186,31 @@ fn click_row(window: &mut ImportResources, visible: &[u64], id: u64, modifiers: 
     }
 }
 
+fn show_prefix(ui: &mut egui::Ui, opening_id: u64, row: &mut ImportRow, material: bool) {
+    // Keep prefix focus with the row when the filter changes its position
+    let id = egui::Id::unique(("import_resource_prefix", opening_id, row.id));
+    if let Some(state) = ui.memory_mut(|memory| memory.caches.cache::<PrefixEditors>().get(&id).cloned()) {
+        state.store(ui.ctx(), id);
+    }
+
+    let prefix = ui.add_enabled(!material, |ui: &mut egui::Ui| {
+        let output = egui::TextEdit::singleline(&mut row.prefix).id(id).hint_text(tr("Optional prefix/path...")).desired_width(PREFIX_WIDTH_POINTS).show(ui);
+
+        // Keep cursor and undo state only while the prefix field is drawn
+        ui.memory_mut(|memory| {
+            memory.data.remove::<TextEditState>(id);
+            memory.caches.cache::<PrefixEditors>().set(id, output.state);
+        });
+        output.response.response
+    });
+
+    if material {
+        prefix.on_disabled_hover_text(tr("Materials keep their own name"));
+    } else {
+        prefix.on_hover_text(tr("Put in front of the resource's name. Characters other than letters, digits and _ . - become _"));
+    }
+}
+
 pub(crate) fn show(app: &mut TextureCraftApp, ctx: &egui::Context) {
     // Let the active form finish before showing images queued by an external drop
     if app.pbr_import.is_some() || app.ui.windows.project_config.is_some() {
@@ -286,16 +318,7 @@ pub(crate) fn show(app: &mut TextureCraftApp, ctx: &egui::Context) {
                                         clicked_row = Some(row.id);
                                     }
 
-                                    let prefix = ui.add_enabled(
-                                        !material,
-                                        egui::TextEdit::singleline(&mut row.prefix).hint_text(tr("Optional prefix/path...")).desired_width(PREFIX_WIDTH_POINTS),
-                                    );
-                                    if material {
-                                        prefix.on_disabled_hover_text(tr("Materials keep their own name"));
-                                    } else {
-                                        prefix
-                                            .on_hover_text(tr("Put in front of the resource's name. Characters other than letters, digits and _ . - become _"));
-                                    }
+                                    show_prefix(ui, window.opening_id, row, material);
 
                                     ui.add_enabled_ui(!material, |ui| {
                                         egui::ComboBox::from_id_salt(("import_usage", row.id))

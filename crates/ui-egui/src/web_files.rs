@@ -235,7 +235,9 @@ pub(crate) fn dropped_files(app: &mut TextureCraftApp, ctx: &egui::Context, file
 fn dropped_paths(app: &mut TextureCraftApp, paths: impl IntoIterator<Item = std::path::PathBuf>) {
     let queue_before_drop = app.ui.windows.import_resources.as_ref().map(|window| (window.opening_id, window.rows.len()));
 
+    let mut rejection_announced = false;
     let mut images = Vec::new();
+
     for path in paths {
         let extension = path.extension().and_then(|extension| extension.to_str()).unwrap_or("");
         if IMAGE_EXTS.iter().any(|image| extension.eq_ignore_ascii_case(image)) {
@@ -244,7 +246,8 @@ fn dropped_paths(app: &mut TextureCraftApp, paths: impl IntoIterator<Item = std:
         }
 
         // A project file can replace the project that owns the queued images
-        crate::import_resources::queue_dropped_images(app, std::mem::take(&mut images));
+        crate::import_resources::queue_dropped_images(app, std::mem::take(&mut images), &mut rejection_announced);
+
         let display_path = path.display().to_string();
         if MATERIAL_EXTS.iter().any(|material| extension.eq_ignore_ascii_case(material)) {
             app.run("material.load", serde_json::json!({ "path": display_path }));
@@ -253,7 +256,7 @@ fn dropped_paths(app: &mut TextureCraftApp, paths: impl IntoIterator<Item = std:
         }
     }
 
-    crate::import_resources::queue_dropped_images(app, images);
+    crate::import_resources::queue_dropped_images(app, images, &mut rejection_announced);
     crate::import_resources::announce_drop_additions(app, queue_before_drop);
 }
 

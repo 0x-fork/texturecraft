@@ -178,6 +178,70 @@ fn a_drop_announces_new_rows_once_without_moving_prefix_focus() {
 }
 
 #[test]
+fn typing_edits_the_same_prefix_after_a_drop_clears_the_filter() {
+    let dir = TempDir::new("import-resources-drop-filter-focus");
+    let first = png(&dir, "first.png");
+    let second = png(&dir, "second.png");
+    let new_image = png(&dir, "new.png");
+    let mut h = app();
+    invoke(&mut h);
+    add(&mut h, &[first, second]);
+    choose_usage(&mut h, 1, "alpha");
+    combos(&h, "All files (2)").next().expect("the usage filter").click();
+    h.run_steps(3);
+    h.get_by_label("alpha (1)").click();
+    h.run_steps(3);
+    assert!(h.query_by_label("first.png").is_none());
+    assert!(h.query_by_label("second.png").is_some());
+    h.get_by_role_and_label(Role::TextInput, PREFIX_HINT).click();
+    h.run_steps(2);
+    assert!(h.get_by_role_and_label(Role::TextInput, PREFIX_HINT).is_focused());
+
+    h.input_mut().dropped_files = vec![dropped_path::handle(new_image)];
+    h.run_steps(3);
+    assert!(combos(&h, "All files (3)").next().is_some());
+    h.event(egui::Event::Text("edited/".into()));
+    h.run_steps(2);
+    click(&mut h, "Import");
+
+    assert_eq!(resources(&h), ["edited_second.png", "first.png", "new.png"]);
+}
+
+#[test]
+fn closing_import_resources_releases_prefix_editors() {
+    use egui::cache::{CacheTrait, FramePublisher};
+    use egui::text_edit::TextEditState;
+
+    let dir = TempDir::new("import-resources-prefix-editor-lifetime");
+    let image = png(&dir, "reference.png");
+    let mut h = app();
+    let mut editor_ids = Vec::new();
+    let mut live_counts = Vec::new();
+    let mut closed_counts = Vec::new();
+    let editor_count = |ctx: &egui::Context, ids: &[egui::Id]| {
+        let persisted = ids.iter().filter(|&&id| TextEditState::load(ctx, id).is_some()).count();
+        let cached = ctx.memory_mut(|memory| memory.caches.cache::<FramePublisher<egui::Id, TextEditState>>().len());
+        persisted + cached
+    };
+
+    for _ in 0..3 {
+        invoke(&mut h);
+        add(&mut h, std::slice::from_ref(&image));
+        h.get_by_role_and_label(Role::TextInput, PREFIX_HINT).click();
+        h.run_steps(2);
+        editor_ids.push(h.ctx.memory(|memory| memory.focused()).expect("a focused prefix editor"));
+        h.event(egui::Event::Text("prefix_".into()));
+        h.run_steps(2);
+        live_counts.push(editor_count(&h.ctx, &editor_ids));
+        click(&mut h, "Cancel");
+        closed_counts.push(editor_count(&h.ctx, &editor_ids));
+    }
+
+    println!("Live prefix editors after typing: {live_counts:?}; after closing: {closed_counts:?}");
+    assert!(closed_counts.iter().all(|&count| count == 0), "closed dialogs retain prefix editors: {closed_counts:?}");
+}
+
+#[test]
 fn a_mixed_drop_shows_pbr_first_and_queues_only_the_loose_image() {
     let dir = TempDir::new("import-resources-mixed-drop");
     let files = [png(&dir, "m_albedo.png"), png(&dir, "m_roughness.png"), png(&dir, "reference.png")];
@@ -249,14 +313,14 @@ fn enter_applies_project_configuration_without_importing_queued_images() {
 }
 
 #[test]
-fn a_drop_without_an_open_project_announces_why_it_was_rejected() {
+fn a_mixed_drop_without_an_open_project_announces_rejection_once() {
     let dir = TempDir::new("import-resources-drop-no-project");
     let mut h = app();
     h.state_mut().run("file.close", serde_json::json!({})).unwrap();
     h.run_steps(3);
 
-    let images = [png(&dir, "first-reference.png"), png(&dir, "second-reference.png")];
-    h.input_mut().dropped_files = images.into_iter().map(dropped_path::handle).collect();
+    let files = [png(&dir, "first-reference.png"), dir.join("missing.tcmat"), png(&dir, "second-reference.png")];
+    h.input_mut().dropped_files = files.map(dropped_path::handle).into();
     h.run_steps(3);
 
     assert!(!is_open(&h));
@@ -265,6 +329,28 @@ fn a_drop_without_an_open_project_announces_why_it_was_rejected() {
     let notice = notices.next().expect("a rejection message for the drop");
     assert_eq!(notice.accesskit_node().live(), egui::accesskit::Live::Polite);
     assert!(notices.next().is_none(), "the batch is announced once");
+}
+
+#[test]
+fn a_drop_can_queue_images_after_opening_a_project() {
+    let dir = TempDir::new("import-resources-drop-open-project");
+    let rejected = png(&dir, "rejected.png");
+    let accepted = png(&dir, "accepted.png");
+    let project_path = dir.join("opened.tcraft");
+    let project = Session::new_project("Opened", texturecraft_engine::geom::primitives::cube(1.0), "builtin:cube", None, 128).unwrap();
+    std::fs::write(&project_path, project.to_project_bytes().unwrap()).unwrap();
+    let mut h = app();
+    h.state_mut().run("file.close", serde_json::json!({})).unwrap();
+    h.run_steps(3);
+
+    h.input_mut().dropped_files = [rejected, project_path, accepted].map(dropped_path::handle).into();
+    h.run_steps(3);
+
+    assert_eq!(h.state().session.doc.project.name, "Opened");
+    assert!(h.query_by_label("rejected.png").is_none());
+    assert!(h.query_by_label("accepted.png").is_some());
+    assert_eq!(h.query_all_by_label("No project is open").count(), 1);
+    assert_eq!(h.query_all_by_label("Queued 1 file for import").count(), 1);
 }
 
 #[test]
