@@ -480,6 +480,11 @@ impl Bindings {
         craft_keymap::Matcher::single(self.dispatcher.layout(), &self.map, &input, &Active::NONE, &[]).map(|hit| hit.command.id)
     }
 
+    #[cfg(any(target_os = "macos", test))]
+    pub(crate) fn menu_keymap(&self) -> &craft_keymap::Keymap {
+        &self.map
+    }
+
     pub(crate) fn menu_shortcut(&self, id: &str) -> Option<String> {
         self.map.shown_chord(&CommandRef::new(id)).map(|chord| chord.display(self.map.platform()))
     }

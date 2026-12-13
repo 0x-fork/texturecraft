@@ -623,12 +623,6 @@ fn main() {
                 set_taskbar_icon(w);
             }
 
-            // winit's Quit ends the process without asking; this menu's asks like the close button
-            #[cfg(target_os = "macos")]
-            if let Err(e) = craft_menu::mac::install_app_menu(&cc.egui_ctx, window_name) {
-                log::warn!("the app menu could not be installed: {e}");
-            }
-
             texturecraft_ui_egui::framework::install(&cc.egui_ctx, frame_decision, backend)?;
             let frame_guard = window_frame::service(cc, matches!(title_bar, TitleBar::App(_)));
             TextureCraftApp::configure_shader_cache(build_flavor::BUILT_VERSION);

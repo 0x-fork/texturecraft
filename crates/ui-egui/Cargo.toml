@@ -55,6 +55,9 @@ texturecraft-automation = { workspace = true }
 # Compare filesystem identities on native platforms without Unix device and inode metadata
 same-file = "1"
 
+[target.'cfg(target_os = "macos")'.dependencies]
+craft-menu = { workspace = true }
+
 # An eyedropper click outside the window (screen_pick): a low-level mouse hook and the eyedropper as the system pointer
 # (winsafe, MIT) and one desktop pixel through GDI (xcap, Apache-2.0).
 [target.'cfg(windows)'.dependencies]
@@ -95,9 +98,11 @@ craft-zip = { workspace = true }
 texturecraft-render = { workspace = true, features = ["test-support"] }
 zip = { workspace = true }
 
-# winit needs a window system on Linux, so the crate's own tests build with X11.
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+# The macOS menu layout can be checked without AppKit.
+craft-menu = { workspace = true }
 craft-usd.workspace = true
+# winit needs a window system on Linux, so the crate's own tests build with X11.
 eframe = { workspace = true, features = ["x11"] }
 # Offscreen pictures of the whole window (tests/ui_snapshots.rs).
 egui_kittest = { version = "0.37", features = ["wgpu", "eframe"] }

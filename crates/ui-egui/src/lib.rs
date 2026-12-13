@@ -485,6 +485,8 @@ pub struct TextureCraftApp {
     pub(crate) prompt_saved: bool,
     /// The resolved keymap and its key dispatcher.
     pub(crate) bindings: keymap::Bindings,
+    #[cfg(any(target_os = "macos", test))]
+    native_menu: Option<craft_menu::NativeMenu>,
     /// The shortcuts Settings > Shortcuts edits, resolved to show shared shortcuts.
     pub(crate) settings_bindings: keymap::Bindings,
 }
@@ -660,6 +662,8 @@ impl TextureCraftApp {
             #[cfg(not(target_arch = "wasm32"))]
             prompt_saved: false,
             bindings: keymap::Bindings::default(),
+            #[cfg(any(target_os = "macos", test))]
+            native_menu: None,
             settings_bindings: keymap::Bindings::default(),
         };
 
@@ -675,6 +679,10 @@ impl TextureCraftApp {
         app.ui.rename = None;
         app.ui.windows.new_project = false;
         i18n::set_language(&app.ui.prefs.language);
+        #[cfg(any(target_os = "macos", test))]
+        if cfg!(target_os = "macos") && cc.winit_window().is_some() {
+            menus::native::install(&mut app, &cc.egui_ctx);
+        }
         app.report_ui_storage_warning();
         export_templates::load_library(&mut app, cc.storage);
 
@@ -1447,6 +1455,11 @@ impl eframe::App for TextureCraftApp {
         self.poll_paint_release(ctx);
         self.paint_release.order_input(raw_input, ctx, self.session.project_id);
         self.before_input(ctx);
+        // Give the runtime AppKit's key equivalents before egui takes the frame's input.
+        #[cfg(any(target_os = "macos", test))]
+        if let Some(native) = &mut self.native_menu {
+            native.poll(ctx);
+        }
         pointer_lock::rewrite(ctx, raw_input);
         // Queue mouse commands against the moves actually delivered, after replay and pointer lock
         self.bindings.route_buttons(ctx, raw_input, self.ui.windows.editing_shortcuts(), self.session.project_id);
@@ -1590,6 +1603,8 @@ impl eframe::App for TextureCraftApp {
         #[cfg(not(target_arch = "wasm32"))]
         updates_ui::tick(self, ctx);
 
+        #[cfg(any(target_os = "macos", test))]
+        menus::native::clicks(self, ctx);
         menus::shortcuts(self, ctx);
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -1679,6 +1694,8 @@ impl eframe::App for TextureCraftApp {
 
         windows::show(self, &ctx);
         menus::after_edit(self, &ctx);
+        #[cfg(any(target_os = "macos", test))]
+        menus::native::sync(self, &ctx);
 
         // After every drop target has said whether it takes the dragged asset
         shelf_drag_ghost::show(&ctx);

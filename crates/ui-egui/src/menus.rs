@@ -12,6 +12,9 @@ use crate::state::{Mode, ViewLayout};
 use crate::theme::Tokens;
 use crate::toolbar::{MAX_BRUSH_SIZE, MIN_BRUSH_SIZE};
 
+#[cfg(any(target_os = "macos", test))]
+pub(crate) mod native;
+
 /// One menu entry. `label == "-"` is a separator; `sub` names a submenu group.
 #[derive(Clone, Copy, Debug)]
 pub struct Item {
@@ -138,6 +141,10 @@ fn item_label(app: &TextureCraftApp, item: &Item) -> String {
     }
 
     tr(item.label).to_string()
+}
+
+fn submenu_enabled(app: &TextureCraftApp, name: &str) -> bool {
+    name != "More Save Options" || app.session.project_open
 }
 
 /// The tooltip the reference shows on a menu item
@@ -346,7 +353,10 @@ pub fn menu_bar(app: &mut TextureCraftApp, ui: &mut egui::Ui) {
     let tk = Tokens::get(ui.ctx());
     egui::MenuBar::new().ui(ui, |ui| {
         let ctx = ui.ctx().clone();
-        for top in TOP {
+        let menus = TOP.as_slice();
+        #[cfg(any(target_os = "macos", test))]
+        let menus = if app.native_menu.is_some() { &[] } else { menus };
+        for &top in menus {
             ui.menu_button(tr(top), |ui| {
                 ui.set_min_width(220.0);
                 let mut current_sub: Option<&str> = None;
@@ -358,8 +368,7 @@ pub fn menu_bar(app: &mut TextureCraftApp, ui: &mut egui::Ui) {
                         }
 
                         current_sub = Some(s);
-                        let submenu_enabled = s != "More Save Options" || app.session.project_open;
-                        ui.add_enabled_ui(submenu_enabled, |ui| {
+                        ui.add_enabled_ui(submenu_enabled(app, s), |ui| {
                             ui.menu_button((menu_mark(ui, None), tr(s)), |ui| {
                                 if s == "Recent Projects" {
                                     for path in app.ui.recent.clone() {

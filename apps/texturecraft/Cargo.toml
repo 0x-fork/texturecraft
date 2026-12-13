@@ -49,10 +49,6 @@ rustix = { workspace = true, features = ["net", "system"] }
 winit = { version = "0.30", default-features = false, features = ["x11"] }
 x11rb-protocol = "0.13"
 
-# Quit (Cmd+Q) asks about unsaved changes (src/main.rs); winit's own Quit does not.
-[target.'cfg(target_os = "macos")'.dependencies]
-craft-menu = { workspace = true }
-
 [dev-dependencies]
 # The pointer-hold test drives the windowed app's frames (src/main.rs)
 egui_kittest = { version = "0.37", features = ["eframe"] }
