@@ -1091,12 +1091,18 @@ mod tests {
         assert_eq!(keys.stencil_action(true), Some(Mouse::StencilRotate));
     }
 
-    #[test]
-    fn shift_used_to_type_the_stencil_key_does_not_change_the_drag() {
+    fn viewport_context() -> egui::Context {
         let ctx = egui::Context::default();
-        let _ = ctx.run_ui(Default::default(), |ui| {
+        let mut output = ctx.run_ui(Default::default(), |ui| {
             ui.interact(ui.max_rect(), crate::viewport::view_3d_id(), egui::Sense::click_and_drag());
         });
+        output.textures_delta.clear();
+        ctx
+    }
+
+    #[test]
+    fn shift_used_to_type_the_stencil_key_does_not_change_the_drag() {
+        let ctx = viewport_context();
         let mut keys = bindings_for(&Keymap::from([("ui.hold.stencil".into(), "Colon".into())]));
         for (button, expected) in [(egui::PointerButton::Secondary, Mouse::StencilScale), (egui::PointerButton::Primary, Mouse::StencilRotate)] {
             let mut input = egui::RawInput::default();
@@ -1111,11 +1117,8 @@ mod tests {
 
     #[test]
     fn repeated_mouse_commands_stay_interleaved_with_keyboard_commands() {
-        let ctx = egui::Context::default();
+        let ctx = viewport_context();
         let pos = egui::pos2(30.0, 30.0);
-        let _ = ctx.run_ui(Default::default(), |ui| {
-            ui.interact(ui.max_rect(), crate::viewport::view_3d_id(), egui::Sense::click_and_drag());
-        });
         let mut keys = bindings_for(&Keymap::from([("ui.mode.paint".into(), "Shift+K+MMB".into())]));
         let click = |pressed| Event::PointerButton { pos, button: egui::PointerButton::Middle, pressed, modifiers: Modifiers::SHIFT };
         let mut input = egui::RawInput::default();
