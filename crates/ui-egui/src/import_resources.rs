@@ -68,6 +68,22 @@ pub(crate) fn queue_dropped_images(app: &mut TextureCraftApp, paths: Vec<PathBuf
     add_paths(window, paths, ResourceUsage::Texture);
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn announce_drop_additions(app: &mut TextureCraftApp, queue_before_drop: Option<(u64, usize)>) {
+    let Some(window) = app.ui.windows.import_resources.as_ref().filter(|window| window.project == app.session.project_id) else { return };
+
+    // A replacement dialog starts with an empty queue for this count
+    let previous_row_count = queue_before_drop.filter(|(opening_id, _)| *opening_id == window.opening_id).map_or(0, |(_, row_count)| row_count);
+    let message = match window.rows.len().saturating_sub(previous_row_count) {
+        0 => return,
+        1 => tr("Queued 1 file for import").to_owned(),
+        count => trf("Queued {count} files for import", &[("count", &count)]),
+    };
+
+    app.toast(message, false);
+    app.announce_latest_toast();
+}
+
 fn add_paths(window: &mut ImportResources, paths: Vec<PathBuf>, usage: ResourceUsage) {
     // For one or two paths, scanning the rows costs less than building an index
     const LINEAR_LOOKUP_LIMIT: usize = 2;

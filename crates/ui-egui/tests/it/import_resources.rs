@@ -144,6 +144,40 @@ fn dropped_images_wait_for_a_usage_and_merge_into_the_open_dialog() {
 }
 
 #[test]
+fn a_drop_announces_new_rows_once_without_moving_prefix_focus() {
+    let dir = TempDir::new("import-resources-drop-announcement");
+    let existing = png(&dir, "existing.png");
+    let first = png(&dir, "first.png");
+    let second = png(&dir, "second.png");
+    let mut h = app();
+    invoke(&mut h);
+    add(&mut h, std::slice::from_ref(&existing));
+    h.get_by_role_and_label(Role::TextInput, PREFIX_HINT).click();
+    h.run_steps(2);
+
+    let prefix_focus = h.ctx.memory(|memory| memory.focused());
+    assert!(h.get_by_role_and_label(Role::TextInput, PREFIX_HINT).is_focused());
+
+    let files = [first.clone(), existing, dir.join("missing.tcmat"), second.clone(), first.clone()];
+    h.input_mut().dropped_files = files.map(dropped_path::handle).into();
+    h.run_steps(3);
+
+    assert!(combos(&h, "All files (3)").next().is_some());
+    assert_eq!(h.ctx.memory(|memory| memory.focused()), prefix_focus);
+    let notice = h.query_by_label("Queued 2 files for import").expect("a queue status for the whole drop");
+    assert_eq!(notice.accesskit_node().live(), egui::accesskit::Live::Polite);
+    assert_eq!(h.query_all_by_label("Queued 2 files for import").count(), 1);
+    assert!(h.query_by_label("Queued 1 file for import").is_none());
+
+    h.input_mut().dropped_files = [first, second].map(dropped_path::handle).into();
+    h.run_steps(3);
+
+    assert_eq!(h.query_all_by_label("Queued 2 files for import").count(), 1, "dropping only duplicates adds no status");
+    assert!(h.query_by_label("Queued 1 file for import").is_none());
+    assert!(h.query_by_label("Queued 0 files for import").is_none());
+}
+
+#[test]
 fn a_mixed_drop_shows_pbr_first_and_queues_only_the_loose_image() {
     let dir = TempDir::new("import-resources-mixed-drop");
     let files = [png(&dir, "m_albedo.png"), png(&dir, "m_roughness.png"), png(&dir, "reference.png")];
@@ -256,6 +290,10 @@ fn dropped_images_belong_to_the_project_open_at_their_position_in_the_drop() {
     assert!(h.query_by_label("current.png").is_some());
     assert!(resources(&h).is_empty());
     assert!(handles.iter().all(|handle| handle.upgrade().is_none()), "the OS file handles are released after the drop");
+    let notice = h.query_by_label("Queued 1 file for import").expect("a queue status for the replacement project's image");
+    assert_eq!(notice.accesskit_node().live(), egui::accesskit::Live::Polite);
+    assert_eq!(h.query_all_by_label("Queued 1 file for import").count(), 1);
+    assert!(h.query_by_label("Queued 2 files for import").is_none());
 
     click(&mut h, "Import");
 

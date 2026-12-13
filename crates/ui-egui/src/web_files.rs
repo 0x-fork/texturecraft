@@ -233,6 +233,8 @@ pub(crate) fn dropped_files(app: &mut TextureCraftApp, ctx: &egui::Context, file
 
 #[cfg(not(target_arch = "wasm32"))]
 fn dropped_paths(app: &mut TextureCraftApp, paths: impl IntoIterator<Item = std::path::PathBuf>) {
+    let queue_before_drop = app.ui.windows.import_resources.as_ref().map(|window| (window.opening_id, window.rows.len()));
+
     let mut images = Vec::new();
     for path in paths {
         let extension = path.extension().and_then(|extension| extension.to_str()).unwrap_or("");
@@ -252,6 +254,7 @@ fn dropped_paths(app: &mut TextureCraftApp, paths: impl IntoIterator<Item = std:
     }
 
     crate::import_resources::queue_dropped_images(app, images);
+    crate::import_resources::announce_drop_additions(app, queue_before_drop);
 }
 
 /// The project's download / suggested file name.
