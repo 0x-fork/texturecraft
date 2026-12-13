@@ -31,6 +31,11 @@ use egui::ViewportId;
 
 use crate::TextureCraftApp;
 
+#[cfg(any(windows, test))]
+pub(crate) mod pen_contacts;
+#[cfg(windows)]
+pub use pen_contacts::PenContacts;
+
 /// Each pass of the root window, first in `App::ui`: hands the runtime the native window it answers the hit test of
 /// (Windows) and fits the window to its monitor once.
 #[cfg(not(target_arch = "wasm32"))]
@@ -51,7 +56,10 @@ fn install_with(ctx: &egui::Context, shell: ShellInfo, windows: Arc<dyn WindowSy
         spec = spec.frame(frame);
     }
 
-    embed::install(ctx, spec, &ui_fonts()).map(drop).map_err(|error| format!("the UI runtime could not be installed: {error}"))
+    embed::install(ctx, spec, &ui_fonts()).map_err(|error| format!("the UI runtime could not be installed: {error}"))?;
+    #[cfg(windows)]
+    pen_contacts::install_filter(ctx);
+    Ok(())
 }
 
 /// Installs the runtime on the desktop window's context, once, before the first pass, with the window's `frame`
