@@ -12,6 +12,7 @@ use crate::state::{CAMERA_SPEED_RANGE, LibraryLocation, Prefs};
 use crate::theme::{Tokens, caption};
 use crate::unavailable::NOT_AVAILABLE;
 use crate::widgets::icon_button;
+use crate::zoom_axis::ZoomAxis;
 
 mod settings_draft;
 #[cfg(not(target_arch = "wasm32"))]
@@ -549,6 +550,19 @@ fn general(
             ui.checkbox(inverse, tr("Inverse direction"));
         });
     }
+    row(ui, tr("Zoom axis"), |ui, label| {
+        egui::ComboBox::from_id_salt("settings_zoom_axis")
+            .width(CONTROL_WIDTH)
+            .selected_text(tr(prefs.zoom_axis.label()))
+            .show_ui(ui, |ui| {
+                for axis in ZoomAxis::ALL {
+                    ui.selectable_value(&mut prefs.zoom_axis, axis, tr(axis.label()));
+                }
+            })
+            .response
+            .labelled_by(label)
+            .on_hover_text(tr("The drag direction that zooms the 3D view and the navigation buttons' Zoom. Horizontal zooms in to the right."));
+    });
 
     section(ui, n_("BAKING OPTIONS"));
     text_check(ui, n_("Save preprocessed scene files"), &mut prefs.save_preprocessed_scene_files);

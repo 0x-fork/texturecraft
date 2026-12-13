@@ -941,7 +941,7 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
     } else if response.dragged_by(PointerButton::Secondary) {
         app.camera_glide = None;
         if alt {
-            app.session.camera.zoom(-delta.y * DRAG_ZOOM_PER_POINT * app.ui.prefs.drag_zoom_scale());
+            app.session.camera.zoom(app.ui.prefs.drag_zoom_in(delta) * DRAG_ZOOM_PER_POINT);
         } else if shift {
             turn_environment(&mut app.session, delta.x * LIGHT_DEGREES_PER_POINT);
         } else {

@@ -311,6 +311,7 @@ fn refresh_draft_preferences(draft: &mut Prefs, previous: &Prefs, current: &Pref
         rotation_speed,
         zoom_speed,
         zoom_inverse,
+        zoom_axis,
         wheel_speed,
         wheel_inverse,
         gpu_raytracing,

@@ -238,6 +238,7 @@ pub mod web_files;
 pub mod widgets;
 pub mod windows;
 mod worker_preview;
+pub mod zoom_axis;
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;

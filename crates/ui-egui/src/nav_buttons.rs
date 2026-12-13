@@ -90,7 +90,7 @@ fn apply(app: &mut TextureCraftApp, rect: Rect, view: NavView, button: NavButton
     match (view, button) {
         (NavView::Scene, NavButton::Orbit) => crate::viewport::orbit(app, delta),
         (NavView::Scene, NavButton::Pan) => app.session.camera.pan(delta.x / size.y, delta.y / size.y),
-        (NavView::Scene, NavButton::Zoom) => app.session.camera.zoom(-delta.y * DRAG_ZOOM_PER_POINT * app.ui.prefs.drag_zoom_scale()),
+        (NavView::Scene, NavButton::Zoom) => app.session.camera.zoom(app.ui.prefs.drag_zoom_in(delta) * DRAG_ZOOM_PER_POINT),
         (NavView::Uv, NavButton::Pan) => {
             app.ui.uv_pan[0] += delta.x / size.x * 2.0;
             app.ui.uv_pan[1] -= delta.y / size.y * 2.0;
@@ -98,7 +98,7 @@ fn apply(app: &mut TextureCraftApp, rect: Rect, view: NavView, button: NavButton
         (NavView::Uv, NavButton::Zoom) => {
             // About the view's centre: the wheel zooms about the cursor, which is on the button here
             let old_zoom = app.ui.uv_zoom;
-            let scroll = -delta.y * UV_DRAG_ZOOM_PER_WHEEL;
+            let scroll = app.ui.prefs.zoom_axis.zoom_in_points(delta) * UV_DRAG_ZOOM_PER_WHEEL;
             let new_zoom = (old_zoom * (1.0 + scroll * UV_WHEEL_ZOOM_PER_POINT)).clamp(UV_VIEW_MIN_ZOOM, UV_VIEW_MAX_ZOOM);
             for axis in 0..2 {
                 app.ui.uv_pan[axis] *= new_zoom / old_zoom;
