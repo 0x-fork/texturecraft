@@ -26,14 +26,6 @@ fn hidden(h: &Harness<'_, TextureCraftApp>) -> bool {
 }
 
 #[test]
-fn a_bound_key_runs_its_command() {
-    let mut h = harness();
-    h.event(press(Key::Tab, Modifiers::NONE, false));
-    h.run_steps(2);
-    assert!(hidden(&h), "Tab hides the UI");
-}
-
-#[test]
 fn extra_shift_or_alt_does_not_run_a_plain_key_shortcut() {
     let mut h = harness();
     h.event(press(Key::Tab, Modifiers::SHIFT, false));

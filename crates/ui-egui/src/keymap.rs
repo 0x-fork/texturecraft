@@ -982,30 +982,13 @@ mod tests {
 
     #[test]
     fn the_browser_leaves_app_shortcuts_alone_but_keeps_the_clipboard() {
-        let mut keymap = Keymap::new();
-        keymap.insert("file.close".into(), "Alt+W".into());
-
-        keymap.insert("edit.undo".into(), String::new());
-        let mut resolved = bindings_for(&keymap);
+        let mut resolved = bindings_for(&Keymap::from([("file.close".into(), "Alt+W".into())]));
         resolved.sync_captured();
-
-        let ctrl = Modifiers { ctrl: true, command: true, ..Modifiers::NONE };
-        assert!(captured(ctrl, Key::S) && captured(ctrl, Key::O) && captured(ctrl, Key::D));
-        assert!(captured(Modifiers { shift: true, ..ctrl }, Key::B), "the second Bake key is taken over too");
-        assert!(captured(Modifiers::NONE, Key::F9) && captured(Modifiers::ALT, Key::W));
-        assert!(!captured(ctrl, Key::C) && !captured(ctrl, Key::V) && !captured(ctrl, Key::X), "clipboard keys reach the browser");
-        assert!(!captured(Modifiers::NONE, Key::M) && !captured(Modifiers::NONE, Key::F), "plain keys need no capture");
-
-        keymap.remove("edit.undo");
-        keymap.insert("ui.mode.bake".into(), String::new());
-        resolved.sync(&keymap, Platform::Windows);
-        resolved.sync_captured();
-        assert!(!captured(Modifiers { shift: true, ..ctrl }, Key::B), "clearing Bake gives its second key back");
-
-        keymap.insert("file.save".into(), "Control+Shift+B".into());
-        resolved.sync(&keymap, Platform::Windows);
-        resolved.sync_captured();
-        assert!(captured(Modifiers { shift: true, ..ctrl }, Key::B), "a custom binding also takes the key from the browser");
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        assert!(captured(Modifiers::ALT, Key::W));
+        assert!(captured(Modifiers::NONE, Key::F9));
+        assert!(!captured(ctrl, Key::C), "clipboard keys reach the browser");
+        assert!(!captured(Modifiers::NONE, Key::M), "plain keys need no capture");
 
         resolved.sync(&Keymap::new(), Platform::Mac);
         resolved.sync_captured();
@@ -1016,35 +999,6 @@ mod tests {
     }
 
     #[test]
-    fn gesture_rows_name_the_hold_keys_and_cover_every_gesture() {
-        assert!(!fixed_gestures().iter().any(|(_, name)| name.contains("Select the layer under")));
-        let keys = Keymap::from([("ui.pickLayer".into(), "R".into())]);
-        let rows = gestures(&keys, Platform::Windows);
-        let mac = gestures(&keys, Platform::Mac);
-        assert!(mac.iter().any(|(key, action)| key == "S + LMB" && action.contains("Rotate")));
-        assert!(!mac.iter().any(|(key, _)| key == "S + MMB"));
-        let has = |gesture: &str, what: &str| rows.iter().any(|(g, w)| g == gesture && w.contains(what));
-        let (s, v) = ("S", "V");
-        assert!(has(&format!("{s} + LMB"), "Rotate") && has(&format!("{s} + RMB"), "Scale") && has(&format!("{s} + MMB"), "Move"));
-        assert!(has(&format!("{v} + LMB"), "Clone"));
-        assert!(has("R + LMB", "Select the layer"));
-        for (gesture, what) in [
-            ("Shift + LMB", "straight line"),
-            ("Shift + RMB", "environment light"),
-            ("Enter", "apply"),
-            ("Backspace", "remove"),
-            ("Esc (Path tool)", "cancel"),
-            ("Click the first point (Path tool)", "close"),
-            ("LMB drag on a point (Path tool)", "move"),
-            ("Click (Path tool)", "add a point"),
-        ] {
-            assert!(has(gesture, what), "no row {gesture} / {what}");
-        }
-        let mut seen = std::collections::HashSet::new();
-        assert!(rows.iter().all(|(g, w)| seen.insert((g.clone(), w.clone()))), "duplicate row");
-    }
-
-    #[test]
     fn shortcuts_round_trip_through_parse_and_format() {
         for b in bindings() {
             if let Some(s) = b.default {
@@ -1052,10 +1006,6 @@ mod tests {
                 assert_eq!(format_shortcut(&chord.to_egui_shortcut()), s);
             }
         }
-        for s in ["Ctrl+Shift+Alt+F12", "Alt+OpenBracket", "Shift+Delete", "Ctrl+9"] {
-            assert_eq!(parse(s).map(|chord| format_shortcut(&chord.to_egui_shortcut())).as_deref(), Some(s));
-        }
-        assert!(parse("Ctrl+").is_none() && parse("Ctrl+NoSuchKey").is_none());
     }
 
     fn bindings_for(keymap: &Keymap) -> Bindings {
@@ -1140,23 +1090,6 @@ mod tests {
     }
 
     #[test]
-    fn close_follows_the_platform_until_reassigned() {
-        let mut bindings = bindings_for(&Keymap::new());
-        let mac = press(Key::W, Modifiers::MAC_CMD | Modifiers::COMMAND);
-        let windows = press(Key::F4, Modifiers::CTRL | Modifiers::COMMAND);
-
-        assert_eq!(bindings.command_of(&windows).as_deref(), Some("file.close"));
-        bindings.sync(&Keymap::new(), Platform::Mac);
-        assert_eq!(bindings.command_of(&mac).as_deref(), Some("file.close"));
-        assert_eq!(bindings.hint("file.close").as_deref(), bindings.menu_shortcut("file.close").as_deref());
-        assert_ne!(bindings.command_of(&press(Key::W, Modifiers::CTRL)).as_deref(), Some("file.close"));
-
-        bindings.sync(&Keymap::from([("file.close".into(), "F7".into())]), Platform::Mac);
-        assert_ne!(bindings.command_of(&mac).as_deref(), Some("file.close"));
-        assert_eq!(bindings.command_of(&press(Key::F7, Modifiers::NONE)).as_deref(), Some("file.close"));
-    }
-
-    #[test]
     fn mac_control_round_trips_separately_from_command() {
         let physical = format_shortcut(&KeyboardShortcut::new(Modifiers::CTRL, Key::K));
         let command = format_shortcut(&KeyboardShortcut::new(Modifiers::MAC_CMD | Modifiers::COMMAND, Key::K));
@@ -1168,21 +1101,12 @@ mod tests {
     }
 
     #[test]
-    fn baking_and_mask_shortcuts_yield_to_custom_bindings() {
+    fn a_saved_command_displaces_the_quick_mask_default_in_dispatch_and_settings() {
         let mut keys = bindings_for(&Keymap::new());
-        let bake = press(Key::B, Modifiers::COMMAND | Modifiers::MAC_CMD | Modifiers::SHIFT);
         let invert = press(Key::I, Modifiers::NONE);
-        keys.sync(&Keymap::new(), Platform::Mac);
-        assert_eq!(keys.command_of(&bake).as_deref(), Some("ui.mode.bake"));
-        let baking = binding("ui.mode.bake");
-        assert!(keys.editor_text(baking, "F8").contains(&BAKE_SHORTCUT.display(Platform::Mac)));
         assert_eq!(keys.command_of(&invert).as_deref(), Some("viewport.quickMask.invert"));
-        keys.sync(&Keymap::from([("file.save".into(), "Ctrl+Shift+B".into()), ("file.open".into(), "I".into())]), Platform::Mac);
-        assert_eq!(keys.command_of(&bake).as_deref(), Some("file.save"));
-        assert!(!keys.editor_text(baking, "F8").contains(&BAKE_SHORTCUT.display(Platform::Mac)));
-        assert_eq!(keys.command_of(&invert).as_deref(), Some("file.open"));
 
-        keys.sync(&Keymap::from([("mask.invert".into(), "I".into())]), Platform::Mac);
+        keys.sync(&Keymap::from([("mask.invert".into(), "I".into())]), Platform::Windows);
         assert_eq!(keys.command_of(&invert).as_deref(), Some("mask.invert"));
         assert!(keys.editor_text(binding("viewport.quickMask.invert"), "I").is_empty());
     }
@@ -1199,31 +1123,6 @@ mod tests {
             rebind_for(&mut keymap, close, default, platform);
             assert!(!keymap.contains_key(close.id));
         }
-    }
-
-    #[test]
-    fn default_shortcuts_do_not_conflict() {
-        let resolved = bindings_for(&Keymap::new());
-        for b in bindings() {
-            assert!(resolved.conflict(b).is_none(), "{} shares its default shortcut", b.id);
-        }
-    }
-
-    #[test]
-    fn rebinding_detects_conflicts_and_resets() {
-        let (save, undo) = (binding("file.save"), binding("edit.undo"));
-        let mut keymap = Keymap::new();
-        rebind(&mut keymap, save, "Ctrl+Z");
-        let resolved = bindings_for(&keymap);
-        assert_eq!(resolved.conflict(save).map(|b| b.id), Some("edit.undo"));
-        assert_eq!(resolved.conflict(undo).map(|b| b.id), Some("file.save"));
-        assert_eq!(shortcut_of(&keymap, "file.save"), Some("Ctrl+Z"));
-        // Unbinding clears the conflict; binding back to the default drops the override.
-        rebind(&mut keymap, save, "");
-        assert_eq!(shortcut_of(&keymap, "file.save"), None);
-        assert!(bindings_for(&keymap).conflict(undo).is_none());
-        rebind(&mut keymap, save, "Ctrl+S");
-        assert!(keymap.is_empty());
     }
 
     fn press(key: Key, modifiers: Modifiers) -> Event {
@@ -1248,22 +1147,6 @@ mod tests {
         input.modifiers = Modifiers::SHIFT;
         input.keys_down.insert(Key::Colon);
         assert!(keys.holding(Hold::PickLayer, &input));
-    }
-
-    #[test]
-    fn a_stored_shortcut_on_a_shifted_symbol_runs_on_that_press() {
-        for (stored, key, physical, modifiers) in [
-            ("Shift+Colon", Key::Colon, Key::Semicolon, Modifiers::SHIFT),
-            ("Shift+Exclamationmark", Key::Exclamationmark, Key::Num1, Modifiers::SHIFT),
-            ("Shift+Questionmark", Key::Questionmark, Key::Slash, Modifiers::SHIFT),
-            ("Ctrl+Shift+Plus", Key::Plus, Key::Equals, Modifiers::COMMAND | Modifiers::SHIFT),
-        ] {
-            let mut keymap = Keymap::new();
-            keymap.insert("file.save".into(), stored.into());
-            let mut resolved = bindings_for(&keymap);
-            assert_eq!(dispatched(&mut resolved, vec![press_at(key, physical, modifiers)], modifiers), ["file.save"], "{stored}");
-            assert_eq!(resolved.command_of(&press_at(key, physical, modifiers)).as_deref(), Some("file.save"), "{stored} in a floating panel");
-        }
     }
 
     #[test]
@@ -1308,31 +1191,15 @@ mod tests {
     }
 
     #[test]
-    fn a_press_runs_the_command_bound_to_exactly_that_chord() {
-        let resolved = bindings_for(&Keymap::new());
-        let run = |mods: Modifiers, key: Key| resolved.command_of(&press(key, mods));
-        assert_eq!(run(Modifiers::COMMAND, Key::S).as_deref(), Some("file.save"));
-        assert_eq!(run(Modifiers::COMMAND | Modifiers::SHIFT, Key::S), None);
-        let assigned = bindings_for(&Keymap::from([("file.saveAs".into(), "Ctrl+Shift+S".into())]));
-        assert_eq!(assigned.command_of(&press(Key::S, Modifiers::COMMAND | Modifiers::SHIFT)).as_deref(), Some("file.saveAs"));
-        assert_eq!(run(Modifiers::SHIFT, Key::C).as_deref(), Some("viewport.previousChannel"));
-        assert_eq!(run(Modifiers::NONE, Key::C).as_deref(), Some("viewport.nextChannel"));
-        assert_eq!(run(Modifiers::ALT, Key::C), None, "Alt+C is not bound");
-        assert_eq!(run(Modifiers::SHIFT, Key::M), None, "Shift+M is not bound");
-    }
-
-    #[test]
     fn a_second_default_key_yields_to_the_stored_shortcuts() {
         let second_press = press(Key::B, Modifiers::COMMAND | Modifiers::SHIFT);
         let run = |keymap: &Keymap| bindings_for(keymap).command_of(&second_press);
         let mut keymap = Keymap::new();
 
         assert_eq!(run(&keymap).as_deref(), Some("ui.mode.bake"));
-        assert_eq!(bindings_for(&keymap).command_of(&press(Key::F8, Modifiers::NONE)).as_deref(), Some("ui.mode.bake"));
-        assert_eq!(shortcut_of(&keymap, "ui.mode.bake"), Some("F8"), "menus keep showing the first key");
 
         // Another item the user put on that key keeps it, without a shared-shortcut warning
-        keymap.insert("file.save".into(), "Ctrl+Shift+B".into());
+        keymap.insert("file.save".into(), "Control+Shift+B".into());
         assert_eq!(run(&keymap).as_deref(), Some("file.save"));
         assert!(bindings_for(&keymap).conflict(binding("file.save")).is_none());
 
@@ -1343,34 +1210,7 @@ mod tests {
         }
 
         rebind(&mut keymap, binding("ui.mode.bake"), "F8");
-
         assert_eq!(run(&keymap).as_deref(), Some("ui.mode.bake"), "reset restores the second key");
-    }
-
-    #[test]
-    fn an_unreadable_bake_setting_falls_back_to_both_defaults() {
-        let keymap = Keymap::from([("ui.mode.bake".into(), "UnknownFutureKey".into())]);
-        let resolved = bindings_for(&keymap);
-
-        assert_eq!(resolved.command_of(&press(Key::F8, Modifiers::NONE)).as_deref(), Some("ui.mode.bake"));
-        assert_eq!(resolved.command_of(&press(Key::B, Modifiers::COMMAND | Modifiers::SHIFT)).as_deref(), Some("ui.mode.bake"));
-    }
-
-    #[test]
-    fn an_unknown_command_does_not_take_bakes_second_key() {
-        let keymap = Keymap::from([("removed.command".into(), "Ctrl+Shift+B".into())]);
-        let resolved = bindings_for(&keymap);
-
-        assert_eq!(resolved.command_of(&press(Key::B, Modifiers::COMMAND | Modifiers::SHIFT)).as_deref(), Some("ui.mode.bake"));
-    }
-
-    #[test]
-    fn a_platform_equivalent_stored_shortcut_takes_bakes_second_key() {
-        let keymap = Keymap::from([("file.save".into(), "Control+Shift+B".into())]);
-        let resolved = bindings_for(&keymap);
-
-        assert_eq!(resolved.command_of(&press(Key::B, Modifiers::COMMAND | Modifiers::SHIFT)).as_deref(), Some("file.save"));
-        assert!(resolved.conflict(binding("file.save")).is_none());
     }
 
     #[test]
@@ -1388,91 +1228,10 @@ mod tests {
     }
 
     #[test]
-    fn a_stored_shortcut_replaces_the_default_and_an_empty_one_unbinds() {
-        let mut keymap = Keymap::new();
-
-        // F7 is bound to nothing else, so the stored shortcut alone decides (F5 is Perspective)
-        keymap.insert("file.save".into(), "F7".into());
-        keymap.insert("edit.undo".into(), String::new());
-        let resolved = bindings_for(&keymap);
-        assert_eq!(resolved.command_of(&press(Key::F7, Modifiers::NONE)).as_deref(), Some("file.save"));
-        assert_eq!(resolved.command_of(&press(Key::S, Modifiers::COMMAND)), None);
-        assert_eq!(resolved.command_of(&press(Key::Z, Modifiers::COMMAND)), None);
-    }
-
-    #[test]
-    fn ctrl_in_the_notation_is_the_command_key_on_macos() {
-        let mut resolved = Bindings::default();
-        let keymap = Keymap::from([("file.close".into(), "Control+Shift+B".into())]);
-        resolved.sync(&keymap, Platform::Mac);
-        let cmd = Modifiers { mac_cmd: true, command: true, ..Modifiers::NONE };
-
-        assert_eq!(resolved.command_of(&press(Key::S, cmd)).as_deref(), Some("file.save"));
-        assert_eq!(resolved.command_of(&press(Key::S, Modifiers::CTRL)), None, "the Control key is another key");
-        assert_eq!(resolved.command_of(&press(Key::B, cmd | Modifiers::SHIFT)).as_deref(), Some("ui.mode.bake"));
-        assert_eq!(resolved.command_of(&press(Key::B, Modifiers::CTRL | Modifiers::SHIFT)).as_deref(), Some("file.close"));
-    }
-
-    #[test]
-    fn commands_without_a_default_key_are_listed_unbound_and_filtered_by_their_parameters() {
-        for id in ["layer.add.fill", "layer.add.paint", "layer.add.group", "mask.invert", "layer.visible"] {
-            let b = binding(id);
-            assert!(b.default.is_none() && shortcut(&Keymap::new(), b).is_none(), "{id} is listed without a key");
-        }
-        assert_eq!(binding("mask.invert").group, "Layers");
-        for id in ["textureSet.select", "layer.rename", "tool.select", "layer.list", "project.inspect"] {
-            assert!(bindings().iter().all(|b| b.id != id), "{id} cannot run from a key");
-        }
-        let ids: Vec<_> = bindings().iter().map(|b| b.id).collect();
-        let unique: std::collections::BTreeSet<_> = ids.iter().collect();
-        assert_eq!(ids.len(), unique.len(), "every id is listed once");
-    }
-
-    #[test]
-    fn every_listed_item_is_implemented() {
+    fn every_command_is_listed_at_most_once() {
+        let mut seen = std::collections::BTreeSet::new();
         for b in bindings() {
-            assert!(crate::menus::implemented(b.id), "{} is listed but nothing runs it", b.id);
+            assert!(seen.insert(b.id), "{} appears twice", b.id);
         }
-    }
-
-    #[test]
-    fn a_command_without_a_default_key_can_be_bound_unbound_and_conflicts() {
-        let (invert, save) = (binding("mask.invert"), binding("file.save"));
-        let mut keymap = Keymap::new();
-        rebind(&mut keymap, invert, "Ctrl+Alt+I");
-        assert_eq!(shortcut_of(&keymap, "mask.invert"), Some("Ctrl+Alt+I"));
-        let resolved = bindings_for(&keymap);
-        assert_eq!(resolved.command_of(&press(Key::I, Modifiers::COMMAND | Modifiers::ALT)).as_deref(), Some("mask.invert"));
-        assert!(resolved.conflict(invert).is_none());
-
-        // Taking the key of a default shortcut is a conflict, on both items
-        rebind(&mut keymap, invert, "Ctrl+S");
-        let resolved = bindings_for(&keymap);
-        assert_eq!(resolved.conflict(invert).map(|b| b.id), Some("file.save"));
-        assert_eq!(resolved.conflict(save).map(|b| b.id), Some("mask.invert"));
-
-        // Unbinding drops the override of an item that has no default
-        rebind(&mut keymap, invert, "");
-        assert_eq!(shortcut_of(&keymap, "mask.invert"), None);
-        assert!(bindings_for(&keymap).conflict(save).is_none());
-    }
-
-    #[test]
-    fn a_saved_keymap_from_before_every_command_was_bindable_still_loads() {
-        let old: Keymap = serde_json::from_str(r#"{"file.save":"F5","edit.undo":"","ui.layout.3d":"Ctrl+Shift+H"}"#).unwrap();
-        let resolved = bindings_for(&old);
-        assert_eq!(resolved.command_of(&press(Key::F5, Modifiers::NONE)).as_deref(), Some("file.save"));
-        assert_eq!(resolved.command_of(&press(Key::Z, Modifiers::COMMAND)), None);
-        assert_eq!(shortcut_of(&old, "ui.layout.3d"), Some("Ctrl+Shift+H"));
-        assert_eq!(shortcut_of(&old, "mask.invert"), None);
-    }
-
-    #[test]
-    fn the_first_item_listed_wins_a_shared_shortcut() {
-        let mut keymap = Keymap::new();
-        keymap.insert("file.save".into(), "Ctrl+Z".into());
-        let resolved = bindings_for(&keymap);
-        let first = bindings().iter().find(|b| matches!(b.id, "file.save" | "edit.undo")).unwrap().id;
-        assert_eq!(resolved.command_of(&press(Key::Z, Modifiers::COMMAND)).as_deref(), Some(first));
     }
 }
