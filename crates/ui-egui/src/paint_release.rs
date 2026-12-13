@@ -183,7 +183,7 @@ impl PaintRelease {
 
 fn navigation(event: &Event, ctx: &Context, viewport: egui::ViewportId, owned: &mut u8) -> bool {
     match event {
-        #[cfg(windows)]
+        #[cfg(any(windows, all(test, not(target_arch = "wasm32"))))]
         Event::Touch { id, .. } if crate::framework::pen_contacts::is_pen(*id) => true,
         Event::PointerMoved(_)
         | Event::MouseMoved(_)

@@ -276,7 +276,7 @@ impl eframe::App for Shell {
     }
 
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
-        // The pen's pressure and Wayland pointer input reach the app's hook.
+        // Deliver pen pressure and Wayland pointer input before the app handles input
         if let Some(tablet) = self.tablet.as_mut() {
             #[cfg(windows)]
             self.pen_contacts.mark_input(raw);
