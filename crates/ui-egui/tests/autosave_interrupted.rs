@@ -19,9 +19,12 @@ fn project(name: &str) -> Session {
 
 /// An app that has looked for interrupted runs, as the desktop app does at startup
 fn start() -> Harness<'static, TextureCraftApp> {
-    let mut harness = Harness::builder()
-        .with_context_setup(texturecraft_ui_egui::framework::install_headless)
-        .build_eframe(|cc| TextureCraftApp::new(cc, Session::closed().unwrap()));
+    start_with(Session::closed().unwrap())
+}
+
+fn start_with(session: Session) -> Harness<'static, TextureCraftApp> {
+    let mut harness =
+        Harness::builder().with_context_setup(texturecraft_ui_egui::framework::install_headless).build_eframe(|cc| TextureCraftApp::new(cc, session));
 
     // The buttons are found by their English names, whatever the system's language
     harness.state_mut().ui.prefs.language = "en".into();
@@ -188,6 +191,7 @@ fn an_interrupted_runs_copies_are_offered_until_answered() {
     third.state_mut().finish_session();
     drop(third);
 
+    check_restarted_copy(&folder);
     check_paged_history(&folder);
     check_unrelated_archives(&folder);
     check_properties_escape(&folder);
@@ -195,6 +199,25 @@ fn an_interrupted_runs_copies_are_offered_until_answered() {
     check_shared_names(&folder);
     check_stale_after_prompt(&folder, false);
     check_stale_after_prompt(&folder, true);
+}
+
+fn check_restarted_copy(folder: &Path) {
+    let crashed = SessionMarker::start(folder).unwrap();
+    let opened = left_behind(folder, "restarted", crashed.id());
+    left_behind(folder, "other", crashed.id());
+    drop(crashed);
+
+    let session = texturecraft_engine::file_cmds::open_path(opened.to_str().unwrap()).unwrap();
+    let mut harness = start_with(session);
+
+    assert!(harness.state().session.modified && harness.state().session.path.is_none());
+    assert!(!offers(&harness, "restarted"), "the launcher already recovered this copy");
+    assert!(offers(&harness, "other"), "the other copy still needs an answer");
+
+    press(&mut harness, "Discard: other");
+    press(&mut harness, "Delete copy: other");
+    harness.state_mut().finish_session();
+    assert!(SessionMarker::claim_interrupted(folder).unwrap().is_empty());
 }
 
 fn check_paged_history(folder: &Path) {

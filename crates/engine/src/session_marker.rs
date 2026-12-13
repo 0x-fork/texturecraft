@@ -27,15 +27,24 @@ impl SessionMarker {
         let started = chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default();
         let id = format!("{:x}-{started:x}-{:x}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
         let path = folder.join(format!("{id}.{MARKER_EXT}"));
-        let mut file = OpenOptions::new().read(true).write(true).create_new(true).open(&path)?;
+        let file = File::create_new(&path)?;
 
-        file.try_lock()?;
+        Self { file, path, id }.initialize()
+    }
 
+    fn initialize(mut self) -> io::Result<Self> {
         // An empty marker is invisible to claimers until its owner takes the lock
-        file.write_all(MARKER_TEXT)?;
-        file.sync_all()?;
+        let ready = self.file.try_lock().map_err(io::Error::from).and_then(|()| self.file.write_all(MARKER_TEXT)).and_then(|()| self.file.sync_all());
+        if let Err(error) = ready {
+            // Each retry creates a different file, so this attempt must remove its own
+            if let Err(cleanup) = self.retire() {
+                log::warn!("could not remove an unfinished session marker: {cleanup}");
+            }
 
-        Ok(Self { file, path, id })
+            return Err(error);
+        }
+
+        Ok(self)
     }
 
     /// Take the markers in `folder` that no running app holds. Each stays locked while the returned value lives, so a
@@ -118,4 +127,27 @@ impl SessionMarker {
 pub(crate) fn valid_id(id: &str) -> bool {
     // Only session identifiers can name a marker
     !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_hexdigit() || byte == b'-')
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn failed_marker_writes_leave_nothing_for_the_next_attempt() {
+        let folder = tempfile::tempdir().unwrap();
+        let running = SessionMarker::start(folder.path()).unwrap();
+
+        for id in ["ab", "cd"] {
+            let path = folder.path().join(format!("{id}.{MARKER_EXT}"));
+            std::fs::write(&path, []).unwrap();
+
+            // A read-only handle makes the write fail after creation
+            let marker = SessionMarker { file: File::open(&path).unwrap(), path: path.clone(), id: id.to_owned() };
+            assert!(marker.initialize().is_err());
+            assert!(!path.exists());
+        }
+
+        running.retire().unwrap();
+    }
 }

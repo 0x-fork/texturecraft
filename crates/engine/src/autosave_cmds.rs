@@ -114,17 +114,23 @@ mod native {
         texturecraft_formats::write_atomic(&copy.with_extension(RECORD_EXT), &bytes).map_err(|error| EngineError::Other(error.to_string()))
     }
 
-    /// Whether `copy` could hold unanswered work from another run or has an unknown origin
-    pub fn held_by_another_run(copy: &Path, own: Option<&str>) -> bool {
-        match std::fs::symlink_metadata(copy) {
+    /// Whether `copy` could hold unanswered work. Supply `legacy_project` only for the exact name that
+    /// versions before origin records used for that saved project.
+    pub fn held_by_another_run(copy: &Path, own: Option<&str>, legacy_project: Option<&Path>) -> bool {
+        let metadata = match std::fs::symlink_metadata(copy) {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return false,
-            Ok(metadata) if metadata.is_file() => {}
+            Ok(metadata) if metadata.is_file() => metadata,
             _ => return true,
-        }
+        };
 
-        let Ok(Some(record)) = read_record(&copy.with_extension(RECORD_EXT)) else {
-            // Nobody can tell whose copy this is, so it is left alone
-            return true;
+        let origin = copy.with_extension(RECORD_EXT);
+        let record = match read_record(&origin) {
+            Ok(Some(record)) => record,
+            // A damaged record or a link is never evidence of a pre-record copy
+            Ok(None) if std::fs::symlink_metadata(&origin).is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound) => {
+                return metadata.modified().map_or(true, |time| may_hold_newer_work(time, legacy_project));
+            }
+            _ => return true,
         };
 
         match record.session.as_deref() {
@@ -189,9 +195,8 @@ mod native {
                 continue;
             }
 
-            // A tie leaves the copy eligible for recovery
             let time = metadata.modified()?;
-            let newer = saved_project.as_deref().and_then(|saved| file_time(Path::new(saved))).is_none_or(|saved_time| time >= saved_time);
+            let newer = may_hold_newer_work(time, saved_project.as_deref().map(Path::new));
             if interrupted.is_some() && !newer {
                 continue;
             }
@@ -280,9 +285,9 @@ mod native {
         }
     }
 
-    /// [`written`], with a file that cannot be looked at read as none
-    fn file_time(path: &Path) -> Option<SystemTime> {
-        written(path).ok().flatten()
+    /// Only a strictly later save covers the copy, including on filesystems with coarse timestamps.
+    fn may_hold_newer_work(time: SystemTime, saved_project: Option<&Path>) -> bool {
+        saved_project.and_then(|path| written(path).ok().flatten()).is_none_or(|saved_time| time >= saved_time)
     }
 
     /// The record at `path`; None when there is none or its content is damaged, an error when it cannot be read

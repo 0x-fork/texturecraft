@@ -457,6 +457,9 @@ pub struct TextureCraftApp {
     /// Only interactive desktop startup enables recovery
     #[cfg(not(target_arch = "wasm32"))]
     session_recovery_enabled: bool,
+    /// A copy opened by the launcher before recovery scans the interrupted runs
+    #[cfg(not(target_arch = "wasm32"))]
+    startup_autosave: Option<std::path::PathBuf>,
     /// This run's marker in the autosave folder
     #[cfg(not(target_arch = "wasm32"))]
     session_marker: Option<texturecraft_engine::session_marker::SessionMarker>,
@@ -659,6 +662,8 @@ impl TextureCraftApp {
             #[cfg(not(target_arch = "wasm32"))]
             session_recovery_enabled: false,
             #[cfg(not(target_arch = "wasm32"))]
+            startup_autosave: None,
+            #[cfg(not(target_arch = "wasm32"))]
             session_marker: None,
             #[cfg(not(target_arch = "wasm32"))]
             autosave_claim: None,
@@ -721,7 +726,7 @@ impl TextureCraftApp {
             }
 
             // The desktop launcher can supply an already-open autosave copy
-            app.detach_autosave_copy();
+            app.startup_autosave = app.detach_autosave_copy();
 
             // An export folder still at the default follows the data folder
             if app.ui.export.dir == data_folder("").join("export").display().to_string() {
@@ -1396,10 +1401,6 @@ impl TextureCraftApp {
 
         self.next_autosave = now + period;
         let dir = user_dir(autosave_name::AUTOSAVE_DIR);
-        if let Err(error) = self.ensure_session_marker(&dir) {
-            log::warn!("could not mark this session for recovery: {error}");
-        }
-
         let path = match self.autosave_path(&dir) {
             Ok(path) => path,
             Err(error) => {

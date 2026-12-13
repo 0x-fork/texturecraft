@@ -31,23 +31,20 @@ const MAX_COPY_NAMES: u32 = 64;
 
 impl TextureCraftApp {
     /// Detach a recovered project because the original can overwrite its autosave copy.
-    pub(crate) fn detach_autosave_copy(&mut self) -> bool {
-        let Some(path) = self.session.path.as_deref().map(PathBuf::from) else {
-            return false;
-        };
-
+    pub(crate) fn detach_autosave_copy(&mut self) -> Option<PathBuf> {
+        let path = PathBuf::from(self.session.path.as_deref()?);
         if !self.answer_recovery(&path) && !is_copy_in(&path, &user_dir(AUTOSAVE_DIR)) {
-            return false;
+            return None;
         }
 
         self.session.path = None;
         self.session.modified = true;
-        true
+        Some(path)
     }
 
     /// Keep the engine's open reply consistent with the desktop session.
     pub(crate) fn recover_file_open(&mut self, command: &str, mut result: Value) -> Value {
-        if command == "file.open" && self.detach_autosave_copy() {
+        if command == "file.open" && self.detach_autosave_copy().is_some() {
             result["path"] = Value::Null;
             result["modified"] = Value::Bool(true);
         }
@@ -64,6 +61,10 @@ impl TextureCraftApp {
     /// Choose an autosave destination, keeping the same name while this project holds it.
     /// For a saved project, prefer a name that is also stable across runs.
     pub(crate) fn autosave_path(&mut self, folder: &Path) -> io::Result<PathBuf> {
+        if let Err(error) = self.ensure_session_marker(folder) {
+            log::warn!("could not mark this session for recovery: {error}");
+        }
+
         self.release_changed_autosave_claim();
         if let Some(claim) = &self.autosave_claim
             && claim.lock.path().parent() == Some(folder)
@@ -92,12 +93,13 @@ impl TextureCraftApp {
         let suffixes = (0..MAX_COPY_NAMES).map(|attempt| copy_suffix(key, attempt)).chain(std::iter::once_with(|| new_suffix(self.session.project_id)));
 
         let mut claim_error = None;
-        for suffix in suffixes {
+        for (attempt, suffix) in suffixes.enumerate() {
             let copy = folder.join(file_name(&stem, suffix));
+            let legacy_project = (attempt == 0).then_some(saved_path.as_path());
 
             // Hold the name before checking which run wrote the copy
             match CopyClaim::take(&copy) {
-                Ok(Some(lock)) if !held_by_another_run(&copy, own) => {
+                Ok(Some(lock)) if !held_by_another_run(&copy, own, legacy_project) => {
                     self.autosave_claim = Some(AutosaveClaim::new(&self.session, saved, lock));
                     return Ok(copy);
                 }
@@ -303,6 +305,39 @@ mod tests {
         assert_ne!(first, second);
         assert_ne!(first, same_name_elsewhere, "files of one name in two folders keep two copies");
         assert_eq!(copy_of("work/Hero_v1.tcraft"), first, "a later run finds the same copy");
+    }
+
+    #[test]
+    fn a_saved_project_reuses_its_legacy_name_only_after_a_newer_save() {
+        use std::time::{Duration, SystemTime};
+
+        let folder = tempfile::tempdir().unwrap();
+        let saved = folder.path().join("hero.tcraft");
+        let preferred = folder.path().join(file_name("hero", hash(saved.as_os_str().as_encoded_bytes())));
+        let copy_of = || {
+            let mut app = app(project("hero"));
+            app.session.path = Some(saved.to_str().unwrap().to_owned());
+            app.autosave_path(folder.path()).unwrap()
+        };
+        let moment = SystemTime::now() - Duration::from_secs(3600);
+        std::fs::write(&preferred, b"legacy autosave").unwrap();
+        std::fs::File::options().write(true).open(&preferred).unwrap().set_modified(moment).unwrap();
+        let project_file = std::fs::File::create(&saved).unwrap();
+
+        project_file.set_modified(moment).unwrap();
+        let fallback = copy_of();
+        assert_ne!(fallback, preferred, "a tie may still hold unsaved work");
+
+        project_file.set_modified(SystemTime::now()).unwrap();
+        assert_eq!(copy_of(), preferred, "a later save covers the copy from before origin records");
+
+        // Neither a damaged record nor a fallback name can identify a legacy copy
+        std::fs::write(preferred.with_extension("origin.json"), b"damaged").unwrap();
+        std::fs::File::create(&fallback).unwrap().set_modified(moment).unwrap();
+        let next = copy_of();
+
+        assert_ne!(next, preferred);
+        assert_ne!(next, fallback);
     }
 
     #[test]
@@ -549,7 +584,7 @@ mod tests {
 
             let detached = app.detach_autosave_copy();
 
-            assert!(!detached, "{project_path}");
+            assert!(detached.is_none(), "{project_path}");
             assert_eq!(app.session.path, Some(project_path));
             assert!(!app.session.modified);
         }

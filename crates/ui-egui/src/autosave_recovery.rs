@@ -66,6 +66,11 @@ impl TextureCraftApp {
                 self.announce_latest_toast();
             }
         }
+
+        // A restart after a GPU reset may already have opened one of the offered copies
+        if let Some(opened) = self.startup_autosave.take() {
+            self.answer_recovery(&opened);
+        }
     }
 
     /// Retry a failed startup marker before choosing and tagging an autosave

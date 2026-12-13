@@ -857,16 +857,25 @@ releases its claim. The recovery dialog also passes an internal `ifVersion` valu
 only deletes the archive it offered. Automation clients are refused the command, as it takes a host path.
 
 While it runs, the desktop app holds a lock on `<run>.running` in the autosave folder and deletes it
-on a normal quit. At startup, copies that are `newer` and were written by a run that left its marker
+on a normal quit. If setup fails, the app tries to remove the incomplete marker and retries before
+the next autosave. At startup, copies that are `newer` and were written by a run that left its marker
 are offered in **Recover Unsaved Work**: Recover (`file.open`, as an unsaved project), Show in folder
 and Discard. Copies left unanswered are offered again at the next start. Runs started with
 `--control` skip session markers and the startup dialog.
+
+Copies saved after a graphics driver reset also get an origin record. If the launcher reopens
+one of these copies, the recovery dialog only offers the remaining copies. If the record fails,
+the app still tries to save and reopen the project and warns that recovery may be unavailable.
 
 An autosave never writes over a copy of another run whose marker is still there: a saved project's
 copy then takes another name, until the app that found the interrupted run quits. While an app
 writes a saved project's copy it holds a lock on the copy's `.claim` file (named like the record), so
 a second app with the same project open takes another name too. A run reuses its chosen name
 for subsequent autosaves of that project, including when its preferred names were occupied.
+
+For copies from before origin records, the app reuses a saved project's original autosave name
+only if the record is absent and the project file is strictly newer than the copy. A tie, a
+missing project, a damaged record or an unrecognized name leaves the copy untouched.
 
 ## Camera views and projection
 
