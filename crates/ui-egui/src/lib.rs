@@ -1578,22 +1578,8 @@ impl eframe::App for TextureCraftApp {
         }
         web_files::poll(self);
         let dropped = ctx.input(|input| input.raw.dropped_files.clone());
+        web_files::dropped_files(self, ctx, &dropped);
 
-        // A folder, a zip or several PBR maps dropped together open the PBR import dialog
-        #[cfg(not(target_arch = "wasm32"))]
-        let consumed = if !dropped.is_empty() {
-            let paths: Vec<std::path::PathBuf> = dropped.iter().map(|file| file.path().to_path_buf()).collect();
-            pbr_import::dropped(self, &paths)
-        } else {
-            Vec::new()
-        };
-        #[cfg(target_arch = "wasm32")]
-        let consumed: Vec<usize> = Vec::new();
-        for (index, file) in dropped.iter().enumerate() {
-            if consumed.binary_search(&index).is_err() {
-                web_files::dropped(self, ctx, file);
-            }
-        }
         self.poll_bake(ctx);
         self.bake_map_thumbnails.retain_mesh(self.session.mesh_id);
         bake_mode::poll_live_preview(self, ctx);
