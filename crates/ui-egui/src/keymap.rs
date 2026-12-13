@@ -1233,6 +1233,24 @@ mod tests {
     }
 
     #[test]
+    fn a_saved_keymap_from_before_every_command_was_bindable_still_loads() {
+        let old: Keymap = serde_json::from_str(r#"{"file.save":"F5","edit.undo":"","ui.layout.3d":"Ctrl+Shift+H"}"#).unwrap();
+        let control = Modifiers::CTRL | Modifiers::SHIFT;
+        for (platform, primary) in [(Platform::Mac, Modifiers::MAC_CMD | Modifiers::COMMAND), (Platform::Windows, Modifiers::CTRL | Modifiers::COMMAND)] {
+            let mut keys = bindings_for(&old);
+            keys.sync(&old, platform);
+            let mut run = |key, modifiers| dispatched(&mut keys, vec![press(key, modifiers)], modifiers);
+
+            assert_eq!(run(Key::F5, Modifiers::NONE), ["file.save"], "{platform:?}");
+            assert!(run(Key::Z, primary).is_empty(), "Undo stays cleared on {platform:?}");
+            assert_eq!(run(Key::H, primary | Modifiers::SHIFT), ["ui.layout.3d"], "{platform:?}");
+            if platform.is_mac() {
+                assert!(run(Key::H, control).is_empty(), "a saved Ctrl is Command on macOS, not physical Control");
+            }
+        }
+    }
+
+    #[test]
     fn every_command_is_listed_at_most_once() {
         let mut seen = std::collections::BTreeSet::new();
         for b in bindings() {
