@@ -232,7 +232,7 @@ mod native {
         }
 
         // Keep the name occupied until both files have been removed
-        let Some(_claim) = CopyClaim::take(path)? else {
+        let Some(claim) = CopyClaim::take(path)? else {
             return Err(std::io::Error::new(std::io::ErrorKind::WouldBlock, "the copy is in use; try again"));
         };
 
@@ -253,6 +253,11 @@ mod native {
         match std::fs::remove_file(path.with_extension(RECORD_EXT)) {
             Err(error) if error.kind() != std::io::ErrorKind::NotFound => log::warn!("could not remove the record of {}: {error}", path.display()),
             _ => {}
+        }
+
+        // Nothing is left to protect, so the claim file need not stay behind
+        if let Err(error) = claim.remove() {
+            log::warn!("could not remove the claim of {}: {error}", path.display());
         }
 
         Ok(())

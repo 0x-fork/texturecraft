@@ -226,5 +226,6 @@ fn discard_waits_for_a_writer_to_release_its_copy() {
     execute(&mut app, "project.autosave.discard", &params).unwrap();
 
     assert!(!copy.exists() && !record.exists(), "a retry removes both files");
+    assert!(!copy.with_extension("claim").exists(), "no empty claim file is left in the folder");
     assert!(CopyClaim::take(&copy).unwrap().is_some(), "discard releases the name");
 }

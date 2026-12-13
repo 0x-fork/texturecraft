@@ -53,8 +53,10 @@ impl TextureCraftApp {
     }
 
     pub(crate) fn release_changed_autosave_claim(&mut self) {
-        if self.autosave_claim.as_ref().is_some_and(|claim| !claim.matches(&self.session)) {
-            self.autosave_claim = None;
+        if self.autosave_claim.as_ref().is_some_and(|claim| !claim.matches(&self.session))
+            && let Some(claim) = self.autosave_claim.take()
+        {
+            claim.release();
         }
     }
 
