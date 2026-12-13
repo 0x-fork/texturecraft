@@ -124,12 +124,13 @@ fn dropped_images_wait_for_a_usage_and_merge_into_the_open_dialog() {
     assert!(is_open(&h));
     assert!(h.query_by_label("brush.PNG").is_some());
     assert!(resources(&h).is_empty());
+
     combos(&h, "texture").next().expect("dropped images default to texture").click();
     h.run_steps(3);
     h.get_by_label("alpha").click();
     h.run_steps(3);
 
-    h.input_mut().dropped_files = vec![dropped_path::handle(alpha), dropped_path::handle(texture)];
+    h.input_mut().dropped_files = [alpha, texture.clone(), texture].map(dropped_path::handle).into();
     h.run_steps(3);
 
     assert!(h.query_by_label("reference.png").is_some());
@@ -174,16 +175,91 @@ fn a_drop_preserves_pending_project_configuration() {
     h.state_mut().ui.windows.project_config.as_mut().unwrap().draft_name = Some("Pending name".into());
     h.run_steps(3);
 
+    h.hover_at(egui::pos2(800.0, 480.0));
+    h.run_steps(1);
+
     h.input_mut().dropped_files = vec![dropped_path::handle(png(&dir, "reference.png"))];
     h.run_steps(3);
 
     assert_eq!(h.state().ui.windows.project_config.as_ref().unwrap().draft_name.as_deref(), Some("Pending name"));
     assert!(!is_open(&h));
 
-    click(&mut h, "Cancel");
+    h.key_press(egui::Key::Escape);
+    h.run_steps(3);
+
+    assert!(h.state().ui.windows.project_config.is_none());
     assert!(is_open(&h));
     assert!(h.query_by_label("reference.png").is_some());
     assert!(resources(&h).is_empty());
+}
+
+#[test]
+fn enter_applies_project_configuration_without_importing_queued_images() {
+    let dir = TempDir::new("import-resources-config-enter");
+    let mut h = app();
+    let ctx = h.ctx.clone();
+    texturecraft_ui_egui::menus::invoke(h.state_mut(), &ctx, "ui.projectConfig");
+    let project_name = "Renamed project";
+    h.state_mut().ui.windows.project_config.as_mut().unwrap().draft_name = Some(project_name.into());
+    h.input_mut().dropped_files = vec![dropped_path::handle(png(&dir, "reference.png"))];
+    h.run_steps(3);
+
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+
+    assert_eq!(h.state().session.doc.project.name, project_name);
+    assert!(h.state().ui.windows.project_config.is_none());
+    assert!(is_open(&h));
+    assert!(h.query_by_label("reference.png").is_some());
+    assert!(resources(&h).is_empty());
+}
+
+#[test]
+fn a_drop_without_an_open_project_announces_why_it_was_rejected() {
+    let dir = TempDir::new("import-resources-drop-no-project");
+    let mut h = app();
+    h.state_mut().run("file.close", serde_json::json!({})).unwrap();
+    h.run_steps(3);
+
+    let images = [png(&dir, "first-reference.png"), png(&dir, "second-reference.png")];
+    h.input_mut().dropped_files = images.into_iter().map(dropped_path::handle).collect();
+    h.run_steps(3);
+
+    assert!(!is_open(&h));
+    assert!(resources(&h).is_empty());
+    let mut notices = h.query_all_by_label("No project is open");
+    let notice = notices.next().expect("a rejection message for the drop");
+    assert_eq!(notice.accesskit_node().live(), egui::accesskit::Live::Polite);
+    assert!(notices.next().is_none(), "the batch is announced once");
+}
+
+#[test]
+fn dropped_images_belong_to_the_project_open_at_their_position_in_the_drop() {
+    let dir = TempDir::new("import-resources-drop-project-switch");
+    let first = png(&dir, "previous.png");
+    let second = png(&dir, "current.png");
+    let replacement_path = dir.join("replacement.tcraft");
+    let replacement = Session::new_project("Replacement", texturecraft_engine::geom::primitives::cube(1.0), "builtin:cube", None, 128).unwrap();
+    std::fs::write(&replacement_path, replacement.to_project_bytes().unwrap()).unwrap();
+    let mut h = app();
+    h.state_mut().session.modified = false;
+
+    let files = [first, replacement_path, second].map(dropped_path::handle);
+    let handles = files.each_ref().map(std::sync::Arc::downgrade);
+    h.hover_at(egui::pos2(800.0, 480.0));
+    h.run_steps(1);
+    h.input_mut().dropped_files = files.into();
+    h.run_steps(3);
+
+    assert_eq!(h.state().session.doc.project.name, "Replacement");
+    assert!(h.query_by_label("previous.png").is_none());
+    assert!(h.query_by_label("current.png").is_some());
+    assert!(resources(&h).is_empty());
+    assert!(handles.iter().all(|handle| handle.upgrade().is_none()), "the OS file handles are released after the drop");
+
+    click(&mut h, "Import");
+
+    assert_eq!(resources(&h), ["current.png"]);
 }
 
 #[test]

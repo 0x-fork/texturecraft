@@ -476,6 +476,17 @@ fn effect_command<'a>(app: &TextureCraftApp, id: &'a str) -> &'a str {
     }
 }
 
+/// Whether the recovery dialog receives Escape ahead of the shortcut dispatcher
+fn recovery_takes_escape(app: &TextureCraftApp, ctx: &egui::Context) -> bool {
+    #[cfg(not(target_arch = "wasm32"))]
+    return crate::autosave_recovery::visible(app) && !crate::autosave_recovery::escape_taken(app, ctx);
+    #[cfg(target_arch = "wasm32")]
+    return {
+        let _ = (app, ctx);
+        false
+    };
+}
+
 /// Runs the commands bound to the keys pressed this frame, with no widget but the viewport focused, outside key capture
 pub fn shortcuts(app: &mut TextureCraftApp, ctx: &egui::Context) {
     if crate::keymap::capturing(ctx) || crate::framework::widget_has_keyboard(ctx) {
@@ -527,6 +538,7 @@ pub fn shortcuts(app: &mut TextureCraftApp, ctx: &egui::Context) {
     let over_set_list = crate::texture_set_list::pointer_over(ctx);
     let mut set_list_keys = (false, false);
     let log_copies = crate::log_panel::takes_copy(app, ctx);
+    let recovery_takes_escape = recovery_takes_escape(app, ctx);
     let commands_to_invoke = ctx.input_mut(|input| {
         // egui's label selection copies on these events at the end of the frame
         let copies: Vec<_> = input.events.iter().filter(|event| matches!(event, egui::Event::Copy | egui::Event::Cut)).cloned().collect();
@@ -538,6 +550,11 @@ pub fn shortcuts(app: &mut TextureCraftApp, ctx: &egui::Context) {
         let confirming_reset = app.ui.windows.confirm_reset_ui;
         if confirming_reset && !popup_open {
             crate::windows::reset_ui_keys(app, input, nothing_focused);
+        }
+
+        #[cfg(not(target_arch = "wasm32"))]
+        if recovery_takes_escape {
+            crate::autosave_recovery::keys_in(app, input);
         }
 
         // F2 renames the selected template on Output templates, before its 3D view binding
@@ -584,6 +601,8 @@ pub fn shortcuts(app: &mut TextureCraftApp, ctx: &egui::Context) {
         } else if app.ui.windows.import_resources.is_some() {
             #[cfg(not(target_arch = "wasm32"))]
             crate::import_resources::keys_in(app, input, nothing_focused, popup_open);
+        } else if recovery_takes_escape {
+            // Recovery handled Escape before shortcuts
         } else if popup_open || modal_open || export_input_active {
             // The open list, dialog or export input handles the key
         } else if escape_is_free && app.layer_pick_list.is_some() && input.consume_key(Modifiers::NONE, Key::Escape) {

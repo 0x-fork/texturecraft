@@ -194,15 +194,7 @@ pub fn dropped(app: &mut TextureCraftApp, ctx: &egui::Context, file: &egui::Drop
     #[cfg(not(target_arch = "wasm32"))]
     {
         let _ = ctx;
-        let path = file.path();
-        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
-        if MATERIAL_EXTS.contains(&ext.as_str()) {
-            app.run("material.load", serde_json::json!({ "path": path.display().to_string() }));
-        } else if IMAGE_EXTS.contains(&ext.as_str()) {
-            crate::import_resources::queue_dropped_image(app, path);
-        } else {
-            crate::windows::open_path(app, &path.display().to_string());
-        }
+        dropped_paths(app, std::iter::once(file.path().to_path_buf()));
     }
     #[cfg(target_arch = "wasm32")]
     {
@@ -217,6 +209,49 @@ pub fn dropped(app: &mut TextureCraftApp, ctx: &egui::Context, file: &egui::Drop
             ctx.request_repaint();
         });
     }
+}
+
+pub(crate) fn dropped_files(app: &mut TextureCraftApp, ctx: &egui::Context, files: &[egui::DroppedFileHandle]) {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let _ = ctx;
+        if files.is_empty() {
+            return;
+        }
+
+        // Folders, archives and groups of named PBR maps get first choice of files
+        let paths: Vec<_> = files.iter().map(|file| file.path().to_path_buf()).collect();
+        let pbr_indices = crate::pbr_import::dropped(app, &paths);
+        let loose_paths = paths.into_iter().enumerate().filter_map(|(index, path)| pbr_indices.binary_search(&index).is_err().then_some(path));
+        dropped_paths(app, loose_paths);
+    }
+    #[cfg(target_arch = "wasm32")]
+    for file in files {
+        dropped(app, ctx, file);
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn dropped_paths(app: &mut TextureCraftApp, paths: impl IntoIterator<Item = std::path::PathBuf>) {
+    let mut images = Vec::new();
+    for path in paths {
+        let extension = path.extension().and_then(|extension| extension.to_str()).unwrap_or("");
+        if IMAGE_EXTS.iter().any(|image| extension.eq_ignore_ascii_case(image)) {
+            images.push(path);
+            continue;
+        }
+
+        // A project file can replace the project that owns the queued images
+        crate::import_resources::queue_dropped_images(app, std::mem::take(&mut images));
+        let display_path = path.display().to_string();
+        if MATERIAL_EXTS.iter().any(|material| extension.eq_ignore_ascii_case(material)) {
+            app.run("material.load", serde_json::json!({ "path": display_path }));
+        } else {
+            crate::windows::open_path(app, &display_path);
+        }
+    }
+
+    crate::import_resources::queue_dropped_images(app, images);
 }
 
 /// The project's download / suggested file name.

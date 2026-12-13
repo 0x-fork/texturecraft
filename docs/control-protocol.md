@@ -521,7 +521,7 @@ the files a project names) and any command given a `path` or `dir`, at the top l
 a `files` entry (`resource.import`, `material.save`, `material.load`, `textureSet.meshMap.import`, …), in both modes: use the workspace tools below. `resource.text`
 takes a font family, not a path: it reads only the system's font folders.
 
-`file.close` leaves no project open: `session.inspect` then reports `projectOpen: false`, `command.list` marks every command but the project-independent ones as not enabled: the ones that open or create a project (`file.open`, `file.new`, `project.new`, `project.sample`), `project.inspect`, `viewport.frame`, `project.templates`, the `export.preset*` commands (`export.presets`, `export.preset.get`, `export.preset.save`, `export.preset.remove`) and the library and preset listings (`brush.preset.list`, `alpha.list`, `filter.list`, `material.list`, `mask.smart.list`, `text.fonts`), each still subject to its own enabled check. The rest are refused with "no project is open" until a project is opened or created. A `texturecraft --control` run starts with the sample project (an empty material ball with `--empty`); the app without `--control` starts with no project.
+`file.close` leaves no project open: `session.inspect` then reports `projectOpen: false`, `command.list` marks every command but the project-independent ones as not enabled: the ones that open or create a project (`file.open`, `file.new`, `project.new`, `project.sample`), `project.inspect`, `project.autosaves`, `project.autosave.discard`, `viewport.frame`, `project.templates`, the `export.preset*` commands (`export.presets`, `export.preset.get`, `export.preset.save`, `export.preset.remove`) and the library and preset listings (`brush.preset.list`, `alpha.list`, `filter.list`, `material.list`, `mask.smart.list`, `text.fonts`), each still subject to its own enabled check. The rest are refused with "no project is open" until a project is opened or created. A `texturecraft --control` run starts with the sample project (an empty material ball with `--empty`); the app without `--control` starts with no project.
 
 The desktop control channel accepts `rebuildUvs: true` on `file.new` to generate a new UV layout.
 The default keeps a complete authored layout and unwraps meshes that need UVs, including on reopen.
@@ -837,6 +837,45 @@ Alt+drag orbit turn around the object being painted even with a floor plane or o
 the mesh. `viewport.frameSelection` (Shift+F) is the same as `target: "selection"`; a set with no triangles
 frames the whole mesh. Both return the camera like `camera.get`.
 In the app, `viewport.frame` also resets the 2D view (pan, zoom and rotation), as F does, on the next 2D draw. This happens only when the layout is not `Only3D` and the mode is not `Rendering`; otherwise the previous pan, zoom and rotation stay. In a UV tile set the reset frames tile 1001, or the lowest tile when tile 1001 is absent. The engine alone has no 2D view state.
+
+## Autosave copies
+
+`project.autosaves {dir?}` lists the autosave copies, newest first: `path`, `name`, `modified`
+(RFC 3339, UTC), `savedProject` (the project file the copy was made from; null for a project never
+saved or whose path is unknown), `newer` (false once that file has been saved after the copy) and
+`session` (the app run that wrote it, or null).
+Listing returns an error if a copy’s path cannot be represented in JSON.
+The desktop app lists its own `autosave` folder; elsewhere give `dir`. Automation clients are refused
+`dir`, as every host folder; they are refused `project.autosaves` altogether, as without `dir` it reads
+the window's own folder. Both commands work with no project open. Beside each copy the app keeps a
+record named like it, with `.origin.json` in place of `.tcraft`, holding the saved project's path and
+the run.
+
+`project.autosave.discard {path, dir?}` deletes a copy and its record; it refuses anything that is
+not a project file directly inside that folder. If another writer holds the name, retry after it
+releases its claim. The recovery dialog also passes an internal `ifVersion` value so confirmation
+only deletes the archive it offered. Automation clients are refused the command, as it takes a host path.
+
+While it runs, the desktop app holds a lock on `<run>.running` in the autosave folder and deletes it
+on a normal quit. If setup fails, the app tries to remove the incomplete marker and retries before
+the next autosave. At startup, copies that are `newer` and were written by a run that left its marker
+are offered in **Recover Unsaved Work**: Recover (`file.open`, as an unsaved project), Show in folder
+and Discard. Copies left unanswered are offered again at the next start. Runs started with
+`--control` skip session markers and the startup dialog.
+
+Copies saved after a graphics driver reset also get an origin record. If the launcher reopens
+one of these copies, the recovery dialog only offers the remaining copies. If the record fails,
+the app still tries to save and reopen the project and warns that recovery may be unavailable.
+
+An autosave never writes over a copy of another run whose marker is still there: a saved project's
+copy then takes another name, until the app that found the interrupted run quits. While an app
+writes a saved project's copy it holds a lock on the copy's `.claim` file (named like the record), so
+a second app with the same project open takes another name too. A run reuses its chosen name
+for subsequent autosaves of that project, including when its preferred names were occupied.
+
+For copies from before origin records, the app reuses a saved project's original autosave name
+only if the record is absent and the project file is strictly newer than the copy. A tie, a
+missing project, a damaged record or an unrecognized name leaves the copy untouched.
 
 ## Camera views and projection
 

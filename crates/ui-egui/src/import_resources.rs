@@ -2,8 +2,8 @@
 //! together. Images become project resources; materials load as smart materials and MaterialX
 //! documents as fill layers.
 
-use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
+use std::collections::{BTreeSet, HashSet};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use egui::{Key, Modifiers};
@@ -51,23 +51,49 @@ fn dialog_for_project(app: &mut TextureCraftApp) -> &mut ImportResources {
     dialog.get_or_insert_with(|| ImportResources { project, opening_id: NEXT_OPENING_ID.fetch_add(1, Ordering::Relaxed), ..ImportResources::default() })
 }
 
-/// Queue a loose desktop image in the same window as the native picker
-pub(crate) fn queue_dropped_image(app: &mut TextureCraftApp, path: &Path) {
+/// Queue loose desktop images in the same window as the native picker
+pub(crate) fn queue_dropped_images(app: &mut TextureCraftApp, paths: Vec<PathBuf>) {
+    if paths.is_empty() {
+        return;
+    }
+
     if !app.session.project_open {
         app.toast(tr("No project is open"), true);
+        app.announce_latest_toast();
         return;
     }
 
     let window = dialog_for_project(app);
     window.filter = None;
-    add_path(window, path.to_path_buf(), ResourceUsage::Texture);
+    add_paths(window, paths, ResourceUsage::Texture);
 }
 
-fn add_path(window: &mut ImportResources, path: PathBuf, usage: ResourceUsage) {
-    if window.rows.iter().any(|row| row.path == path) {
+fn add_paths(window: &mut ImportResources, paths: Vec<PathBuf>, usage: ResourceUsage) {
+    // For one or two paths, scanning the rows costs less than building an index
+    const LINEAR_LOOKUP_LIMIT: usize = 2;
+    if paths.len() <= LINEAR_LOOKUP_LIMIT {
+        for path in paths {
+            if !window.rows.iter().any(|row| row.path == path) {
+                push_row(window, path, usage);
+            }
+        }
+
         return;
     }
 
+    // The index borrows paths so the new rows can take ownership without cloning them
+    let mut seen_paths: HashSet<_> = window.rows.iter().map(|row| row.path.as_path()).collect();
+    let new_path_flags: Vec<_> = paths.iter().map(|path| seen_paths.insert(path.as_path())).collect();
+    drop(seen_paths);
+
+    let new_paths: Vec<_> = paths.into_iter().zip(new_path_flags).filter_map(|(path, is_new)| is_new.then_some(path)).collect();
+    window.rows.reserve(new_paths.len());
+    for path in new_paths {
+        push_row(window, path, usage);
+    }
+}
+
+fn push_row(window: &mut ImportResources, path: PathBuf, usage: ResourceUsage) {
     window.rows.push(ImportRow { id: window.next_row, path, prefix: String::new(), usage });
     window.next_row += 1;
 }
@@ -320,9 +346,7 @@ pub(crate) fn show(app: &mut TextureCraftApp, ctx: &egui::Context) {
         app.ask_file(FileDialog::open_many().filter(tr("Resources"), &extensions), Bound::Project, move |app, paths| {
             let Some(stored) = app.ui.windows.import_resources.as_mut().filter(|stored| stored.opening_id == opening_id) else { return };
 
-            for path in paths {
-                add_path(stored, path, ResourceUsage::Undefined);
-            }
+            add_paths(stored, paths, ResourceUsage::Undefined);
         });
     }
 
