@@ -13,6 +13,7 @@ pub(super) struct Routing {
     pub commands: Vec<(usize, &'static str)>,
     command_view: Option<Id>,
     after_edit: bool,
+    after_editor_input: Option<(u64, Vec<Event>)>,
 }
 
 impl Bindings {
@@ -31,9 +32,16 @@ impl Bindings {
         self.routing.commands.drain(..).map(|(_, id)| id).collect()
     }
 
-    pub(crate) fn route_buttons(&mut self, ctx: &Context, input: &mut RawInput, blocked: bool) {
+    pub(crate) fn route_buttons(&mut self, ctx: &Context, input: &mut RawInput, blocked: bool, project: u64) {
         let platform = craft_keymap::egui::platform(ctx);
         let routing = &mut self.routing;
+        if let Some((owner, mut events)) = routing.after_editor_input.take()
+            && owner == project
+        {
+            events.append(&mut input.events);
+            input.events = events;
+        }
+
         routing.commands.clear();
         routing.command_view = None;
         routing.after_edit = false;
@@ -47,11 +55,14 @@ impl Bindings {
         let capture_id = Id::unique(SETTINGS_CAPTURE);
         let recording = blocked && ctx.data(|data| data.get_temp::<Capture>(capture_id)).is_some_and(|capture| capture.accepts_button());
         let mut moves = 0;
-        for event in &mut input.events {
+        let mut editor_input = false;
+        for (index, event) in input.events.iter_mut().enumerate() {
             match event {
                 Event::PointerMoved(_) => moves += 1,
+                Event::Text(_) | Event::Ime(_) | Event::Paste(_) | Event::Cut | Event::Copy => editor_input = true,
                 Event::Key { key, pressed, .. } => {
                     if *pressed {
+                        editor_input |= craft_keymap::Key::from_egui(*key).is_some();
                         held.insert(*key);
                     } else {
                         held.remove(key);
@@ -76,6 +87,13 @@ impl Bindings {
                             ctx.read_response(*id).is_some_and(|view| view.interact_rect.contains(*pos) && ctx.layer_id_at(*pos) == Some(view.layer_id))
                         }) {
                             if let Some((_, id)) = self.commands.iter().find(|(key, _)| single && (*key == chord || *key == raw)) {
+                                // Let the editor consume earlier events before the click transfers focus
+                                if editor_input && crate::framework::widget_has_keyboard(ctx) {
+                                    routing.after_editor_input = Some((project, input.events.split_off(index)));
+                                    ctx.request_repaint();
+                                    return;
+                                }
+
                                 routing.command_view = Some(view);
                                 routing.commands.push((moves, *id));
                                 Some(Route::Consume)

@@ -1104,7 +1104,7 @@ mod tests {
                 press_at(Key::Colon, Key::Semicolon, Modifiers::SHIFT),
                 Event::PointerButton { pos: egui::pos2(30.0, 30.0), button, pressed: true, modifiers: Modifiers::SHIFT },
             ];
-            keys.route_buttons(&ctx, &mut input, false);
+            keys.route_buttons(&ctx, &mut input, false, 0);
             assert_eq!(keys.stencil_action(true), Some(expected));
         }
     }
@@ -1132,7 +1132,7 @@ mod tests {
             click(true),
             click(false),
         ];
-        keys.route_buttons(&ctx, &mut input, false);
+        keys.route_buttons(&ctx, &mut input, false, 0);
         assert_eq!(dispatched(&mut keys, input.events, Modifiers::SHIFT), ["ui.mode.paint", "ui.mode.paint", "ui.mode.render", "ui.mode.paint"]);
     }
 
