@@ -2262,8 +2262,8 @@ pub(crate) fn brush_cursor(app: &TextureCraftApp, ui: &Ui, rect: Rect, position:
 
 /// This frame's pen pressure (0..1), or 1 without a pen. Pressure arrives as touch force (in the
 /// browser, for pens that send touch events) or, on the desktop, as the pen force craft-tablet's
-/// adapter reads (X11, Wayland, macOS and, through its Windows Ink hook, Windows, where the adapter
-/// removes the pen's own touch events); other pens come through as a mouse.
+/// adapter reads (X11, Wayland, macOS and Windows Ink). Windows Ink touch events are filtered
+/// after the window runtime tracks the contact. Other pens come through as a mouse.
 /// shortcut: the windowing layer reports no pen tilt, so tilt can't drive the brush angle yet.
 pub fn pen_pressure(ui: &Ui) -> f32 {
     let pressure_id = egui::Id::unique("pen_pressure");
@@ -2312,20 +2312,23 @@ pub fn pen_pressure(ui: &Ui) -> f32 {
             ui.data_mut(|data| *data.get_temp_mut_or(pressure_id, pressure) = pressure);
             pressure
         }
+
         // A pen lifts with no pressure, so keep its contact pressure for a tap
         Some((egui::TouchPhase::End, None)) => ui.data(|data| data.get_temp(pressure_id)).unwrap_or(1.0),
+
         // A touch without pressure must not inherit an earlier pen's pressure
         Some((egui::TouchPhase::Start | egui::TouchPhase::Cancel, None)) => {
             ui.data_mut(|data| data.remove_temp::<f32>(pressure_id));
             1.0
         }
         _ => {
-            // The desktop pen craft-tablet reads (X11, Wayland, macOS) comes as the frame's pen force, not a touch
+            // The desktop tablet adapter supplies the frame's pen force
             #[cfg(not(target_arch = "wasm32"))]
             if let Some(pressure) = craft_tablet::egui::pen_force(ui.ctx()) {
                 ui.data_mut(|data| *data.get_temp_mut_or(pressure_id, pressure) = pressure);
                 return pressure;
             }
+
             let (primary_pressed, primary_active) =
                 ui.input(|input| (input.pointer.primary_pressed(), input.pointer.primary_down() || input.pointer.primary_released()));
 

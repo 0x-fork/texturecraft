@@ -31,6 +31,13 @@ use egui::ViewportId;
 
 use crate::TextureCraftApp;
 
+#[cfg(any(windows, all(test, not(target_arch = "wasm32"))))]
+mod pen_contact_filter;
+#[cfg(any(windows, all(test, not(target_arch = "wasm32"))))]
+pub(crate) mod pen_contacts;
+#[cfg(windows)]
+pub use pen_contacts::PenContacts;
+
 /// Each pass of the root window, first in `App::ui`: hands the runtime the native window it answers the hit test of
 /// (Windows) and fits the window to its monitor once.
 #[cfg(not(target_arch = "wasm32"))]
@@ -51,7 +58,13 @@ fn install_with(ctx: &egui::Context, shell: ShellInfo, windows: Arc<dyn WindowSy
         spec = spec.frame(frame);
     }
 
-    embed::install(ctx, spec, &ui_fonts()).map(drop).map_err(|error| format!("the UI runtime could not be installed: {error}"))
+    embed::install(ctx, spec, &ui_fonts()).map_err(|error| format!("the UI runtime could not be installed: {error}"))?;
+
+    // Let the runtime track the pen before hiding its touch events from egui
+    #[cfg(windows)]
+    ctx.add_plugin(pen_contact_filter::PenContactFilter);
+
+    Ok(())
 }
 
 /// Installs the runtime on the desktop window's context, once, before the first pass, with the window's `frame`
