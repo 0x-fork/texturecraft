@@ -529,6 +529,9 @@ pub fn shortcuts(app: &mut TextureCraftApp, ctx: &egui::Context) {
 
     // Export textures answers its own keys further down; any other dialog leaves them to its own buttons
     let other_dialog = dialog.is_some_and(|layer| layer != crate::held_dialogs::HeldDialogs::layer(crate::export_window::DIALOG_ID));
+
+    // A dialog answers its own keys only while it is on top: one opened over it (Unsaved Changes) answers first
+    let on_top = |id: &str| dialog.is_none_or(|layer| layer == crate::held_dialogs::HeldDialogs::layer(id));
     let over_set_list = crate::texture_set_list::pointer_over(ctx);
     let mut set_list_keys = (false, false);
     let log_copies = crate::log_panel::takes_copy(app, ctx);
@@ -540,13 +543,18 @@ pub fn shortcuts(app: &mut TextureCraftApp, ctx: &egui::Context) {
         }
 
         // Escape and Enter answer the Reset UI question first, even when a shortcut binds them
-        let confirming_reset = app.ui.windows.confirm_reset_ui;
+        let confirming_reset = app.ui.windows.confirm_reset_ui && on_top(crate::windows::RESET_UI_DIALOG_ID);
         if confirming_reset && !popup_open {
             crate::windows::reset_ui_keys(app, input, nothing_focused);
         }
 
         // F2 renames the selected template on Output templates, before its 3D view binding
-        if app.ui.windows.export && app.ui.export.tab == 1 && app.ui.export.ask.is_none() && input.consume_key(Modifiers::NONE, Key::F2) {
+        if app.ui.windows.export
+            && on_top(crate::export_window::DIALOG_ID)
+            && app.ui.export.tab == 1
+            && app.ui.export.ask.is_none()
+            && input.consume_key(Modifiers::NONE, Key::F2)
+        {
             app.ui.export.rename_key = true;
         }
 
@@ -564,10 +572,10 @@ pub fn shortcuts(app: &mut TextureCraftApp, ctx: &egui::Context) {
             }
         }
 
-        // [ and ] shrink and grow the brush by this factor per press
+        // [ and ] shrink and grow the brush by this factor per press, but not behind a modal
         const BRACKET_SIZE_STEP: f32 = 1.15;
-        let size_down = input.consume_key(Modifiers::NONE, Key::OpenBracket);
-        let size_up = input.consume_key(Modifiers::NONE, Key::CloseBracket);
+        let size_down = !any_modal && input.consume_key(Modifiers::NONE, Key::OpenBracket);
+        let size_up = !any_modal && input.consume_key(Modifiers::NONE, Key::CloseBracket);
         if app.ui.mode == Mode::Painting && (size_down || size_up) {
             let scale = if size_up { BRACKET_SIZE_STEP } else { 1.0 / BRACKET_SIZE_STEP };
             app.session.tool.brush.size = (app.session.tool.brush.size * scale).clamp(MIN_BRUSH_SIZE, MAX_BRUSH_SIZE);
@@ -580,14 +588,14 @@ pub fn shortcuts(app: &mut TextureCraftApp, ctx: &egui::Context) {
         let export_input_active = app.ui.windows.export && (export.field_had_keyboard || export.pending_drop.is_some() || export.renaming.is_some());
         if confirming_reset {
             // Its keys were handled before the shortcuts ran
-        } else if escape_is_free && export.ask.is_some() && input.consume_key(Modifiers::NONE, Key::Escape) {
+        } else if escape_is_free && export.ask.is_some() && on_top(crate::export_templates::ASK_DIALOG_ID) && input.consume_key(Modifiers::NONE, Key::Escape) {
             // The Output templates question: Escape answers it with the safe choice
             app.ui.export.ask = None;
-        } else if app.ui.windows.project_config.is_some() {
+        } else if app.ui.windows.project_config.is_some() && on_top(crate::windows::PROJECT_CONFIG_DIALOG_ID) {
             // Its keys are Escape (close) and Enter (OK); a stroke in progress isn't touched
             #[cfg(not(target_arch = "wasm32"))]
             crate::project_config::keys_in(app, input, nothing_focused, popup_open);
-        } else if app.ui.windows.import_resources.is_some() {
+        } else if app.ui.windows.import_resources.is_some() && on_top(crate::windows::IMPORT_RESOURCES_DIALOG_ID) {
             #[cfg(not(target_arch = "wasm32"))]
             crate::import_resources::keys_in(app, input, nothing_focused, popup_open);
         } else if popup_open || modal_open || export_input_active {

@@ -52,7 +52,7 @@ fn reset_ui(app: &mut TextureCraftApp, ctx: &egui::Context) {
 
     let mut open = true;
     let (mut reset, mut cancel) = (false, false);
-    dialog(ctx, "reset_ui", tr("Reset UI"), &mut open).show(ctx, |ui| {
+    dialog(ctx, RESET_UI_DIALOG_ID, tr("Reset UI"), &mut open).show(ctx, |ui| {
         ui.label(tr("Reset the panels, view settings and interface language to their defaults? Other preferences and shortcuts stay."));
         ui.add_space(8.0);
 
@@ -613,6 +613,13 @@ pub fn load_layout(app: &mut TextureCraftApp) {
 /// The extension of MaterialX documents (`file.importMaterialX`)
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const MATERIALX_EXT: &str = "mtlx";
+
+/// The Reset UI question's dialog id, whose Escape and Enter `menus::shortcuts` handles
+pub(crate) const RESET_UI_DIALOG_ID: &str = "reset_ui";
+/// Project Configuration's dialog id, whose Escape and Enter `menus::shortcuts` handles
+pub(crate) const PROJECT_CONFIG_DIALOG_ID: &str = "project_config";
+/// Import Resources' dialog id, whose Escape and Enter `menus::shortcuts` handles
+pub(crate) const IMPORT_RESOURCES_DIALOG_ID: &str = "import_resources";
 
 /// Add the MaterialX material at `path` as a layer, logging what it could not read. Returns whether it was added.
 #[cfg(not(target_arch = "wasm32"))]

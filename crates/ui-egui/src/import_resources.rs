@@ -128,7 +128,7 @@ pub(crate) fn show(app: &mut TextureCraftApp, ctx: &egui::Context) {
     let (mut import, mut cancel, mut add) = (std::mem::take(&mut window.confirm), false, false);
     let mut remove = false;
 
-    crate::windows::dialog(ctx, "import_resources", tr("Import Resources"), &mut open)
+    crate::windows::dialog(ctx, crate::windows::IMPORT_RESOURCES_DIALOG_ID, tr("Import Resources"), &mut open)
         .default_size(egui::vec2(WINDOW_WIDTH_POINTS, LIST_HEIGHT_POINTS + WINDOW_CHROME_HEIGHT_POINTS))
         .show(ctx, |ui| {
             ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
