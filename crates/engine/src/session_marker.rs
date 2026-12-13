@@ -5,11 +5,15 @@ use std::fs::{File, OpenOptions, TryLockError};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
 /// A marker is its session's id with this extension
 const MARKER_EXT: &str = "running";
 /// What a marker holds once its owner has locked it
 const MARKER_TEXT: &[u8] = b"running\n";
+
+/// How long an empty marker may wait for its owner to lock and fill it before it counts as left by a failed start
+const UNFINISHED_AFTER: Duration = Duration::from_secs(60);
 
 /// One run's marker, locked for as long as this value lives. Dropping it leaves the file, as an unexpected exit would
 pub struct SessionMarker {
@@ -77,12 +81,14 @@ impl SessionMarker {
         };
 
         // Never take the lock ahead of the owner of a newly created marker
-        match std::fs::symlink_metadata(&path) {
-            Ok(metadata) if metadata.is_file() && metadata.len() > 0 => {}
+        let unfinished = match std::fs::symlink_metadata(&path) {
+            Ok(metadata) if metadata.is_file() && metadata.len() > 0 => false,
+            // A start that was killed before it wrote leaves an empty file that no owner will ever fill
+            Ok(metadata) if metadata.is_file() && metadata.modified().is_ok_and(|time| time.elapsed().is_ok_and(|age| age >= UNFINISHED_AFTER)) => true,
             Ok(_) => return Ok(None),
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(error),
-        }
+        };
 
         let file = match OpenOptions::new().read(true).write(true).open(&path) {
             Ok(file) => file,
@@ -98,6 +104,15 @@ impl SessionMarker {
 
         // A normal quit may have removed the marker after we opened it
         if !path.try_exists()? {
+            return Ok(None);
+        }
+
+        // Still empty under our lock: it is nobody's run, so it needs no attention and can go
+        if unfinished && file.metadata()?.len() == 0 {
+            if let Err(error) = std::fs::remove_file(&path) {
+                log::warn!("could not remove an unfinished session marker: {error}");
+            }
+
             return Ok(None);
         }
 
@@ -132,6 +147,20 @@ pub(crate) fn valid_id(id: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_empty_marker_is_removed_only_once_it_is_clearly_abandoned() {
+        let folder = tempfile::tempdir().unwrap();
+        let fresh = folder.path().join(format!("ab.{MARKER_EXT}"));
+        let abandoned = folder.path().join(format!("cd.{MARKER_EXT}"));
+        std::fs::write(&fresh, []).unwrap();
+        std::fs::write(&abandoned, []).unwrap();
+        File::options().write(true).open(&abandoned).unwrap().set_modified(std::time::SystemTime::now() - UNFINISHED_AFTER * 2).unwrap();
+
+        assert!(SessionMarker::claim_interrupted(folder.path()).unwrap().is_empty());
+        assert!(fresh.exists(), "its owner may still be starting");
+        assert!(!abandoned.exists());
+    }
 
     #[test]
     fn failed_marker_writes_leave_nothing_for_the_next_attempt() {
