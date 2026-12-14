@@ -267,7 +267,12 @@ fn a_mixed_drop_shows_pbr_first_and_queues_only_the_loose_image() {
 #[test]
 fn a_drop_preserves_pending_project_configuration() {
     let dir = TempDir::new("import-resources-project-config");
+    let replacement_path = dir.join("replacement.tcraft");
+    let replacement = texturecraft_engine::sample_session(256, 64).unwrap();
+    std::fs::write(&replacement_path, replacement.to_project_bytes().unwrap()).unwrap();
+
     let mut h = app();
+    let project_id = h.state().session.project_id;
     let ctx = h.ctx.clone();
     texturecraft_ui_egui::menus::invoke(h.state_mut(), &ctx, "ui.projectConfig");
     h.state_mut().ui.windows.project_config.as_mut().unwrap().draft_name = Some("Pending name".into());
@@ -276,9 +281,10 @@ fn a_drop_preserves_pending_project_configuration() {
     h.hover_at(egui::pos2(800.0, 480.0));
     h.run_steps(1);
 
-    h.input_mut().dropped_files = vec![dropped_path::handle(png(&dir, "reference.png"))];
+    h.input_mut().dropped_files = [replacement_path, png(&dir, "reference.png")].map(dropped_path::handle).into();
     h.run_steps(3);
 
+    assert_eq!(h.state().session.project_id, project_id);
     assert_eq!(h.state().ui.windows.project_config.as_ref().unwrap().draft_name.as_deref(), Some("Pending name"));
     assert!(!is_open(&h));
 

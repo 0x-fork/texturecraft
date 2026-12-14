@@ -24,12 +24,7 @@ impl HeldDialogs {
         egui::LayerId::new(egui::Order::Middle, egui::Id::unique(id))
     }
 
-    /// Include the channel manager and bake set picker, which use foreground egui modals.
-    pub(crate) fn active(ctx: &egui::Context) -> bool {
-        ctx.memory(|memory| memory.top_modal_layer().is_some())
-    }
-
-    /// The layer to use for input before the windows register their modals in this pass.
+    /// The layer that owns input before this pass registers the app and framework modals.
     pub(crate) fn input_layer(ctx: &egui::Context, windows: &Windows) -> Option<egui::LayerId> {
         // About can be requested before drawing, while egui still reports the previous pass
         ctx.memory(|memory| memory.top_modal_layer()).or_else(|| windows.about.then(|| Self::layer(crate::windows::ABOUT_DIALOG_ID)))

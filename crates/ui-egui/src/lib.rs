@@ -1518,9 +1518,10 @@ impl eframe::App for TextureCraftApp {
 
         self.poll_paint_release(ctx);
 
-        // A drop behind a dialog must not enter the paint input queue for later replay
-        if !raw_input.dropped_files.is_empty() && held_dialogs::HeldDialogs::active(ctx) {
-            raw_input.dropped_files.clear();
+        // Keep only drops the active dialog can accept before input can be queued for replay
+        if !raw_input.dropped_files.is_empty() {
+            let modal = held_dialogs::HeldDialogs::input_layer(ctx, &self.ui.windows);
+            raw_input.dropped_files.retain(|file| web_files::accepts_drop(modal, file.path()));
         }
 
         self.paint_release.order_input(raw_input, ctx, self.session.project_id);
@@ -1624,7 +1625,7 @@ impl eframe::App for TextureCraftApp {
         web_files::poll(self);
 
         // A previously queued drop may reach logic after a dialog has opened
-        if ctx.input(|input| !input.raw.dropped_files.is_empty()) && !held_dialogs::HeldDialogs::active(ctx) {
+        if ctx.input(|input| !input.raw.dropped_files.is_empty()) {
             let dropped = ctx.input(|input| input.raw.dropped_files.clone());
             web_files::dropped_files(self, ctx, &dropped);
         }
@@ -1727,44 +1728,43 @@ impl eframe::App for TextureCraftApp {
         self.histograms.shown = false;
         let ui_start_ms = now_ms();
 
-        // Direct accessibility actions must wait behind a modal too
-        if held_dialogs::HeldDialogs::input_layer(&ctx, &self.ui.windows).is_some() {
-            ui.disable();
-        }
-
         // Baking and rendering need a project (a saved layout may start in one of them)
         if !self.session.project_open {
             self.ui.mode = state::Mode::Painting;
         }
 
-        if !self.ui.hide_ui {
-            titlebar::show(self, ui);
-            banner(self, ui);
-            toolbar::status_bar(self, ui);
-            toolbar::tool_shelf(self, ui);
-            self.ui.sync_mode_dock();
-            if self.ui.mode != state::Mode::Baking && self.ui.toolbar_docks {
-                toolbar::rail(self, ui);
+        let background_enabled = held_dialogs::HeldDialogs::input_layer(&ctx, &self.ui.windows).is_none();
+        // Keep the dialog host interactive while background controls wait
+        ui.add_enabled_ui(background_enabled, |ui| {
+            if !self.ui.hide_ui {
+                titlebar::show(self, ui);
+                banner(self, ui);
+                toolbar::status_bar(self, ui);
+                toolbar::tool_shelf(self, ui);
+                self.ui.sync_mode_dock();
+                if self.ui.mode != state::Mode::Baking && self.ui.toolbar_docks {
+                    toolbar::rail(self, ui);
+                }
             }
-        }
 
-        let hide_ui = self.ui.hide_ui;
-        let tokens = theme::Tokens::get(&ctx);
+            let hide_ui = self.ui.hide_ui;
+            let tokens = theme::Tokens::get(&ctx);
 
-        // Layer and effect IDs can repeat in a replacement project
-        if self.rename_project_id != self.session.project_id {
-            self.ui.rename = None;
-            self.rename_project_id = self.session.project_id;
-        }
-
-        // The dock keeps the cards' gutter from the bars and rails around it
-        let panel_frame = if hide_ui { egui::Frame::NONE.fill(tokens.viewport) } else { egui::Frame::NONE.fill(tokens.chrome).inner_margin(theme::GUTTER) };
-        egui::CentralPanel::default().frame(panel_frame).show(ui, |ui| {
-            if hide_ui {
-                viewport::central(self, ui);
-            } else {
-                docking::show(self, ui);
+            // Layer and effect IDs can repeat in a replacement project
+            if self.rename_project_id != self.session.project_id {
+                self.ui.rename = None;
+                self.rename_project_id = self.session.project_id;
             }
+
+            // The dock keeps the cards' gutter from the bars and rails around it
+            let panel_frame = if hide_ui { egui::Frame::NONE.fill(tokens.viewport) } else { egui::Frame::NONE.fill(tokens.chrome).inner_margin(theme::GUTTER) };
+            egui::CentralPanel::default().frame(panel_frame).show(ui, |ui| {
+                if hide_ui {
+                    viewport::central(self, ui);
+                } else {
+                    docking::show(self, ui);
+                }
+            });
         });
         dock::finish_hidden_effect_rename(self);
 

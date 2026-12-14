@@ -208,6 +208,8 @@ group's settings: Common Settings, and each map's settings, are shared by any se
 (at first every set shares them). Each set keeps its own enabled mesh-map checkboxes and Include in
 Bake flag. An edit reaches the sets sharing its group with only the fields it changed, so values
 that differ elsewhere stay; Restore Defaults resets the whole parameter section across those sets.
+With a range selected using Shift, the bake panels apply edits to that range. Selecting rows
+leaves each set's Include in Bake flag and checked maps as they were.
 
 `bake.sync {group: "common" | <map id>, ts: [indices] | "all"}` makes exactly these sets share the
 group from now on; sets joining take the settings the group shares. `bake.copy {what: "settings" |
@@ -224,12 +226,27 @@ values returned in the command's `model` result; omitted fields retain each set'
 `null` clears optional fields such as `common.resolution_height`. All targeted sets are validated
 before the edit is applied as one undo step. `model` still replaces the complete settings;
 when combined, `patch` follows `model`, then the flat command parameters apply. Omitting `ts`
-still targets the active set. Settings passed to `bake.run` follow the same sync rules, while only
-the requested texture sets bake. The settings and baked maps share one undo step.
+still targets the active set. Pass `exactTargets: true` to `bake.settings` to edit the named sets
+without updating their sync partners or changing group membership. When such a patch changes ray
+or curvature distance units, it clamps an omitted distance per set if it exceeds the new limit.
+For Position, `positionOneAxis: true` keeps each set's existing single axis and switches an
+All Axis set to X. Passing `false` switches each target to All Axis.
+
+Pass `outputSizeLinked: false` to unlock the output size and keep each set's effective height.
+Pass `true` to make each height follow its width. An explicit height goes in the nested
+`common.resolution_height` patch.
+
+Pass `invertMaps: true` to reverse each target's checked maps individually. If `maps` is
+also supplied, inversion follows that selection. `exactTargets`, `outputSizeLinked`,
+`positionOneAxis` and `invertMaps` require JSON booleans.
+
+Settings passed to `bake.run` follow the default sync rules, while only the requested texture
+sets bake. The settings and baked maps share one undo step.
 
 Bake presets are saved settings in the UI state (Mesh Map Bakers > Presets). Loading one is
-`bake.settings {ts: <index>, model: <the preset's settings>, preserveEnabled: true, preset: true}`; Apply to All
-Texture Sets is the same with `ts: "all"` and the active set's `model`. Both are one undo step.
+`bake.settings {ts: <index>, model: <the preset's settings>, preserveEnabled: true, preset: true}`.
+With a Shift range, loading uses the selected indices as `ts` and sets `exactTargets: true`.
+Apply to All Texture Sets uses `ts: "all"` and the active set's `model`. Each action is one undo step.
 When a bake started in the app ends, a toast counts the new maps and failed sets, and shows the
 elapsed time. On failure, the toast can open the Log. The session log gets `Bake finished: N maps in T` and `Bake of texture set N failed: <error>`.
 
