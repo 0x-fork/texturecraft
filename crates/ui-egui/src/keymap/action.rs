@@ -27,7 +27,7 @@ impl Action {
                     return saved.lines().map(str::to_owned).collect();
                 }
                 let mut keys = Vec::new();
-                if (!super::yields_to_saved(b.id) || edited.map.shown_chord(&super::CommandRef::new(b.id)).is_some())
+                if !edited.displaced_default(b.id)
                     && let Some(first) = default_for(b, platform)
                 {
                     keys.push(first.to_owned());

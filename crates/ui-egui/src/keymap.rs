@@ -306,6 +306,7 @@ fn yields_to_saved(id: &str) -> bool {
     id.starts_with("ui.manipulator.")
         || id.starts_with("ui.hold.")
         || id.starts_with("viewport.quickMask.")
+        || id.starts_with("tool.clone.")
         || matches!(id, "ui.soloTextureSet" | "ui.toggleSymmetry" | "ui.toggleLazy" | "ui.brush.smaller" | "ui.brush.larger" | "file.close" | "ui.quit")
 }
 
@@ -498,7 +499,15 @@ impl Bindings {
         self.map.shown_chord(&CommandRef::new(id)).map(|chord| chord.display(self.map.platform()))
     }
 
+    fn displaced_default(&self, id: &str) -> bool {
+        yields_to_saved(id) && !self.stored.contains_key(id) && self.map.shown_chord(&CommandRef::new(id)).is_none()
+    }
+
     pub(crate) fn hint(&self, id: &str) -> Option<Cow<'_, str>> {
+        if self.displaced_default(id) {
+            return None;
+        }
+
         let platform = self.map.platform();
         shortcut_of_for(&self.stored, id, platform).map(|key| display_for(key, platform))
     }
@@ -532,7 +541,7 @@ impl Bindings {
     /// The standalone summary includes alternate defaults.
     fn editor_text<'a>(&self, binding: &Binding, text: &'a str) -> Cow<'a, str> {
         let platform = self.map.platform();
-        if yields_to_saved(binding.id) && !self.stored.contains_key(binding.id) && self.map.shown_chord(&CommandRef::new(binding.id)).is_none() {
+        if self.displaced_default(binding.id) {
             return Cow::Borrowed("");
         }
         if alternate_for(binding.id).is_some() {
@@ -1142,6 +1151,71 @@ mod tests {
         keys.sync(&Keymap::from([("mask.invert".into(), "I".into())]), Platform::Windows);
         assert_eq!(keys.command_of(&invert).as_deref(), Some("mask.invert"));
         assert!(keys.editor_text(binding("viewport.quickMask.invert"), "I").is_empty());
+    }
+
+    #[test]
+    fn saved_shortcuts_win_over_both_clone_modes_regardless_of_command_order() {
+        for (platform, primary) in [(Platform::Mac, Modifiers::MAC_CMD | Modifiers::COMMAND), (Platform::Windows, Modifiers::CTRL | Modifiers::COMMAND)] {
+            for (clone, key, modifiers) in [("tool.clone.relative", "6", Modifiers::NONE), ("tool.clone.absolute", "Ctrl+6", primary)] {
+                let mut keys = Bindings::default();
+                keys.sync(&Keymap::new(), platform);
+                let event = press(Key::Num6, modifiers);
+                assert_eq!(keys.command_of(&event).as_deref(), Some(clone));
+
+                for saved in ["layer.flatten", "viewport.frameSelection", "camera.bookmark1"] {
+                    let map = Keymap::from([("tool.clone".into(), "K".into()), (saved.into(), key.into())]);
+                    keys.sync(&map, platform);
+
+                    assert_eq!(keys.command_of(&event).as_deref(), Some(saved), "{platform:?} {key}");
+                    assert!(!has_conflict(&keys), "{saved} must leave Settings usable");
+                    assert!(action::Action::Command(binding(clone)).keys(&keys).is_empty());
+                    assert!(keys.hint(clone).is_none());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn new_defaults_leave_saved_keys_available_without_settings_conflicts() {
+        // Exercise the added defaults independently of the catalog's precedence rule
+        let actions = [
+            "file.close",
+            "ui.quit",
+            "ui.manipulator.toggle",
+            "ui.manipulator.grow",
+            "ui.manipulator.shrink",
+            "ui.manipulator.space",
+            "ui.manipulator.translate",
+            "ui.manipulator.rotate",
+            "ui.manipulator.scale",
+            "ui.manipulator.surface",
+            "ui.soloTextureSet",
+            "ui.toggleSymmetry",
+            "ui.toggleLazy",
+            "ui.brush.smaller",
+            "ui.brush.larger",
+            "viewport.quickMask.toggleEdit",
+            "viewport.quickMask.clear",
+            "viewport.quickMask.invert",
+            "ui.hold.stencil",
+            "ui.hold.clone",
+            "ui.hold.ignoreStencil",
+            "ui.hold.resume",
+            "tool.clone.relative",
+            "tool.clone.absolute",
+        ];
+        let saved = "viewport.frameSelection";
+        for platform in [Platform::Mac, Platform::Windows] {
+            let mut keys = Bindings::default();
+            for action in actions {
+                let key = default_for(binding(action), platform).unwrap();
+                keys.sync(&Keymap::from([(saved.into(), key.into())]), platform);
+
+                assert_eq!(keys.map.holder(&parse(key).unwrap()), Some(CommandRef::new(saved)), "{action} on {platform:?}");
+                assert!(keys.conflict(binding(saved)).is_none(), "{action} on {platform:?}");
+                assert!(keys.hint(action).is_none(), "{action} on {platform:?}");
+            }
+        }
     }
 
     #[test]
