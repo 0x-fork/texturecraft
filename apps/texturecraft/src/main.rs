@@ -172,9 +172,40 @@ fn initial_session(args: &Args) -> Session {
 }
 
 fn icon() -> Option<egui::IconData> {
-    let png = if build_flavor::COMPILED == build_flavor::BuildFlavor::NightlyV1 { NIGHTLY_ICON_PNG } else { ICON_PNG };
-    let img = craft_image_codecs::decode(png).ok()?;
-    Some(egui::IconData { rgba: img.to_rgba8(), width: img.width(), height: img.height() })
+    let macos = cfg!(target_os = "macos");
+    let executable = if macos { std::env::current_exe().ok() } else { None };
+    window_icon(macos, executable.as_deref(), build_flavor::COMPILED == build_flavor::BuildFlavor::NightlyV1)
+}
+
+fn window_icon(macos: bool, executable: Option<&std::path::Path>, nightly: bool) -> Option<egui::IconData> {
+    // An explicit empty icon tells eframe to keep the bundle's ICNS instead of installing its fallback
+    if macos && executable.is_some_and(in_app_bundle) {
+        return Some(egui::IconData::default());
+    }
+
+    let bytes = if nightly { NIGHTLY_ICON_PNG } else { ICON_PNG };
+    let image = craft_image_codecs::decode(bytes).ok()?;
+    let tile = image::RgbaImage::from_raw(image.width(), image.height(), image.to_rgba8())?;
+    let image = if macos {
+        // Match the 824/1024 tile in packaging/icons.sh for standalone launches
+        let side = tile.width();
+        let inset = side * 100 / 1024;
+        let inner = side - inset * 2;
+        let scaled = image::imageops::resize(&tile, inner, inner, image::imageops::FilterType::Lanczos3);
+        let mut canvas = image::RgbaImage::new(side, side);
+        image::imageops::replace(&mut canvas, &scaled, inset.into(), inset.into());
+        canvas
+    } else {
+        tile
+    };
+    let (width, height) = image.dimensions();
+    Some(egui::IconData { rgba: image.into_raw(), width, height })
+}
+
+fn in_app_bundle(executable: &std::path::Path) -> bool {
+    let Some(directory) = executable.parent() else { return false };
+    directory.ends_with("Contents/MacOS")
+        && directory.ancestors().nth(2).and_then(std::path::Path::extension).is_some_and(|ext| ext.eq_ignore_ascii_case("app"))
 }
 
 /// Windows shows a window's big icon (`ICON_BIG`) in the taskbar and Alt+Tab; eframe sets only the
@@ -237,6 +268,8 @@ struct Shell {
     exit_hook: Option<Box<dyn FnOnce()>>,
     /// The pen reader for the main window (craft-tablet); `None` without a window.
     tablet: Option<craft_tablet::egui::Tablet>,
+    #[cfg(windows)]
+    pen_contacts: texturecraft_ui_egui::framework::PenContacts,
     /// The options a restart after a driver reset starts with ([`launch_options`])
     restart_options: Vec<OsString>,
     restart_host: Box<dyn gpu_restart::RestartHost>,
@@ -274,8 +307,10 @@ impl eframe::App for Shell {
     }
 
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
-        // The pen first: its pressure (the frame's pen force, not a touch) and, on native Wayland, its pointer input reach the app's hook
+        // Deliver pen pressure and Wayland pointer input before the app handles input
         if let Some(tablet) = self.tablet.as_mut() {
+            #[cfg(windows)]
+            self.pen_contacts.mark_input(raw);
             tablet.raw_input_hook(ctx, raw);
         }
 
@@ -303,6 +338,9 @@ impl eframe::App for Shell {
     }
 
     fn on_exit(&mut self) {
+        // A normal quit: what this run autosaved needs no recovery
+        self.app.finish_session();
+
         // MaterialCraft cooks must not outlive the desktop process
         texturecraft_engine::link_cmds::stop_running_cooks();
 
@@ -592,12 +630,6 @@ fn main() {
                 set_taskbar_icon(w);
             }
 
-            // winit's Quit ends the process without asking; this menu's asks like the close button
-            #[cfg(target_os = "macos")]
-            if let Err(e) = craft_menu::mac::install_app_menu(&cc.egui_ctx, window_name) {
-                log::warn!("the app menu could not be installed: {e}");
-            }
-
             texturecraft_ui_egui::framework::install(&cc.egui_ctx, frame_decision, backend)?;
             let frame_guard = window_frame::service(cc, matches!(title_bar, TitleBar::App(_)));
             TextureCraftApp::configure_shader_cache(build_flavor::BUILT_VERSION);
@@ -606,6 +638,9 @@ fn main() {
             app.set_startup_update_check(checks_for_updates_at_start(control));
             if let Some(port) = control {
                 app.control = Some(control_server::start(port, cc.egui_ctx.clone(), confined));
+            } else {
+                // A scripted run gets no recovery dialog over its window
+                app.watch_sessions();
             }
             if let Some(dir) = agents_dir {
                 app.agents = Some(agents(&cc.egui_ctx, dir, control));
@@ -625,6 +660,8 @@ fn main() {
                 window_frame: frame_guard,
                 exit_hook: Some(Box::new(finish_at_exit)),
                 tablet: Some(tablet),
+                #[cfg(windows)]
+                pen_contacts: Default::default(),
                 restart_options,
                 restart_host,
             }))
@@ -672,6 +709,31 @@ fn fatal(msg: &str, dialog: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mac_bundles_keep_their_own_icon_and_standalone_runs_leave_a_margin() {
+        use std::path::Path;
+        let bundled = Path::new("/Applications/TextureCraft Nightly.app/Contents/MacOS/texturecraft");
+        let standalone = Path::new("target/release/texturecraft");
+
+        for nightly in [false, true] {
+            let bundle = window_icon(true, Some(bundled), nightly).unwrap();
+            let dock = window_icon(true, Some(standalone), nightly).unwrap();
+            let desktop = window_icon(false, Some(bundled), nightly).unwrap();
+
+            assert!(bundle.is_empty(), "eframe must leave the bundle icon in place");
+            let opaque_span = |icon: &egui::IconData| {
+                let middle = icon.rgba.chunks_exact(icon.width as usize * 4).nth(icon.height as usize / 2).unwrap();
+                let mut pixels = middle.as_chunks::<4>().0.iter();
+                let left = pixels.position(|pixel| pixel[3] > 0).unwrap();
+                let right = pixels.rev().position(|pixel| pixel[3] > 0).unwrap();
+                assert_eq!(left, right, "the icon stays centred");
+                icon.width as usize - left - right
+            };
+            assert!(opaque_span(&dock) < dock.width as usize);
+            assert_eq!(opaque_span(&desktop), desktop.width as usize);
+        }
+    }
 
     /// `texturecraft-cli mcp` finds the window's connection file in the folder the app keeps its
     /// settings in; it looks it up without eframe, so the two must name the same folder.
@@ -862,6 +924,8 @@ mod tests {
             window_frame: None,
             exit_hook: None,
             tablet: None,
+            #[cfg(windows)]
+            pen_contacts: Default::default(),
             restart_options: Vec::new(),
             restart_host: Box::new(gpu_restart::SystemRestart { controlled: true }),
         });

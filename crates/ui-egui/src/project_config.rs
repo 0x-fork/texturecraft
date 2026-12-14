@@ -154,7 +154,7 @@ pub(crate) fn show(app: &mut TextureCraftApp, ctx: &egui::Context) {
     let form_height = (ctx.content_rect().height() - DIALOG_VIEWPORT_MARGIN_POINTS - DIALOG_CHROME_HEIGHT_POINTS)
         .clamp(crate::project_form::MIN_FORM_HEIGHT_POINTS, crate::project_form::FORM_HEIGHT_POINTS);
     let dialog = crate::windows::dialog(ctx, crate::windows::PROJECT_CONFIG_DIALOG_ID, tr("Project Configuration"), &mut open)
-        .default_size(egui::vec2(DEFAULT_DIALOG_WIDTH_POINTS, form_height + DIALOG_CHROME_HEIGHT_POINTS));
+        .configure(|window| window.default_size(egui::vec2(DEFAULT_DIALOG_WIDTH_POINTS, form_height + DIALOG_CHROME_HEIGHT_POINTS)));
 
     dialog.show(ctx, |ui| {
         ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {

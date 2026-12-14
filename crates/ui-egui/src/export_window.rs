@@ -1931,7 +1931,8 @@ pub fn show(app: &mut TextureCraftApp, ctx: &egui::Context) {
     let chrome = vec2(frame.total_margin().sum().x, title_frame.total_margin().sum().y + title_height);
     let window_size =
         (REFERENCE_WINDOW_SIZE_POINTS + chrome).min(ctx.content_rect().size() - vec2(WINDOW_VIEWPORT_MARGIN_POINTS, WINDOW_VIEWPORT_MARGIN_POINTS));
-    let dialog = crate::windows::dialog(ctx, DIALOG_ID, tr("Export textures"), &mut open).title_frame(title_frame).frame(frame).default_size(window_size);
+    let dialog = crate::windows::dialog(ctx, DIALOG_ID, tr("Export textures"), &mut open)
+        .configure(|window| window.title_frame(title_frame).frame(frame).default_size(window_size));
     dialog.show(ctx, |ui| {
         // Nothing to export without a project
         if !app.session.project_open {

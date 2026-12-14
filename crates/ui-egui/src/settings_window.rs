@@ -46,6 +46,7 @@ const MAX_PAGE_HEIGHT_POINTS: f32 = 520.0;
 const WINDOW_CHROME_HEIGHT_POINTS: f32 = 112.0;
 // Leave room for the column gap, layout spacing and scroll bar
 const CONTENT_WIDTH_ALLOWANCE_POINTS: f32 = 32.0;
+pub(crate) const SETTINGS_WINDOW_ID: &str = "settings";
 /// The page buttons of the left column.
 const PAGE_BUTTON: egui::Vec2 = vec2(84.0, 80.0);
 const PAGE_ICON_SIZE: f32 = 44.0;
@@ -86,9 +87,9 @@ pub(crate) fn show(app: &mut TextureCraftApp, ctx: &egui::Context) {
     let shortcut_conflict = crate::keymap::has_conflict(&app.settings_bindings);
 
     // OK and Cancel answer it, so the rest of the interface waits as for a dialog
-    crate::held_dialogs::HeldDialogs::hold(ctx, "settings");
-    crate::windows::window("settings", tr("Settings"), &mut open)
-        .default_size(vec2(content_width + frame_width, page_height + WINDOW_CHROME_HEIGHT_POINTS))
+    let window = crate::windows::window(ctx, SETTINGS_WINDOW_ID, tr("Settings"), &mut open);
+    crate::held_dialog::HeldDialog::new(window, true)
+        .configure(|window| window.default_size(vec2(content_width + frame_width, page_height + WINDOW_CHROME_HEIGHT_POINTS)))
         .show(ctx, |ui| {
             // Measure the footer through layout, then let the pages use only what remains
             ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
@@ -352,7 +353,7 @@ fn row<R>(ui: &mut Ui, label: &str, control: impl FnOnce(&mut Ui, egui::Id) -> R
 }
 
 /// A section caption with the space above it.
-fn section(ui: &mut Ui, title: &str) {
+pub(crate) fn section(ui: &mut Ui, title: &str) {
     ui.add_space(10.0);
     ui.label(caption(tr(title)));
     ui.add_space(2.0);

@@ -1,13 +1,16 @@
-//! The dialogs that hold the input while they are open, one over another
+//! The dialogs that hold the input while they are open, one over another.
 
+use crate::dialog_layer::DialogLayer;
 use crate::theme::Tokens;
 
-/// The dialogs that hold the input, each as its veil's layer and its window's layer: the open ones bottom first, in
-/// the order they opened, and the ones held so far this frame
+/// Each entry pairs the veil and window layers with the window widget that can receive focus.
 #[derive(Clone, Default)]
 pub(crate) struct HeldDialogs {
-    open: Vec<(egui::LayerId, egui::LayerId)>,
-    this_frame: Vec<(egui::LayerId, egui::LayerId)>,
+    open: Vec<DialogLayer>,
+    this_frame: Vec<DialogLayer>,
+    root_focus: Option<egui::Id>,
+    pending_focus: Option<egui::Id>,
+    project: u64,
 }
 
 impl HeldDialogs {
@@ -15,57 +18,135 @@ impl HeldDialogs {
         egui::Id::unique("held_dialogs")
     }
 
-    /// The layer of the dialog or window made with `id` by `windows::dialog` or `windows::window`
+    /// The layer of the dialog or window made with `id` by `windows::dialog` or `windows::window`.
     pub(crate) fn layer(id: &str) -> egui::LayerId {
         egui::LayerId::new(egui::Order::Middle, egui::Id::unique(id))
     }
 
-    /// The open dialog that holds the input, if any. egui's own `Modal`s (the channel manager, the bake set picker)
-    /// sit in the `Foreground` order and are not dialogs here; ours are windows in the `Middle` order.
-    pub(crate) fn top(ctx: &egui::Context) -> Option<egui::LayerId> {
-        ctx.memory(|memory| memory.top_modal_layer()).filter(|layer| layer.order == egui::Order::Middle)
+    /// Include the channel manager and bake set picker, which use foreground egui modals.
+    pub(crate) fn active(ctx: &egui::Context) -> bool {
+        ctx.memory(|memory| memory.top_modal_layer().is_some())
     }
 
-    /// Make the dialog or window made with `id` modal for this frame: once `windows::show` has drawn every dialog,
-    /// the last one opened is the top modal layer, so the panels, other windows and the views behind it take no
-    /// pointer or keyboard input (nor do the shortcuts, `menus`, or the floating panels, `docking::input_blocked`),
-    /// and a veil under it shows that they wait. Call it on each frame the dialog shows, from `windows::show`.
-    pub(crate) fn hold(ctx: &egui::Context, id: &str) {
-        let layer = Self::layer(id);
+    /// Focusing the window itself leaves Enter to the dialog's default action.
+    pub(crate) fn focused_control(memory: &egui::Memory) -> Option<egui::Id> {
+        memory.focused().filter(|id| Some(*id) != memory.data.get_temp::<egui::Id>(Self::id()))
+    }
+
+    /// Whether a window can take input. Disabling it stops accessibility actions that bypass pointer hit-testing.
+    pub(crate) fn accepts_input(ctx: &egui::Context, id: &str) -> bool {
+        ctx.memory(|memory| memory.allows_interaction(Self::layer(id)))
+    }
+
+    /// Place the veil below this dialog. The final order is set once all windows have been drawn.
+    pub(crate) fn hold(ctx: &egui::Context, window: &egui::Response) {
+        let layer = window.layer_id;
         let screen = ctx.content_rect();
         let veil = Tokens::get(ctx).backdrop;
-        let backdrop =
-            egui::Area::new(egui::Id::unique(id).with("backdrop")).order(egui::Order::Middle).fixed_pos(screen.min).constrain(false).show(ctx, |ui| {
-                ui.painter().rect_filled(screen, 0.0, veil);
-                ui.allocate_rect(screen, egui::Sense::click_and_drag());
-            });
+        let backdrop = egui::Area::new(layer.id.with("backdrop")).order(egui::Order::Middle).fixed_pos(screen.min).constrain(false).show(ctx, |ui| {
+            ui.painter().rect_filled(screen, 0.0, veil);
 
-        // Its dialog goes right above the veil: a sublayer follows its parent
+            // The veil absorbs pointer input without becoming a Tab stop
+            ui.allocate_rect(screen, egui::Sense::CLICK | egui::Sense::DRAG);
+        });
+
+        // A sublayer follows its parent so the veil leaves its dialog visible
         ctx.set_sublayer(backdrop.response.layer_id, layer);
-        ctx.data_mut(|data| data.get_temp_mut_or_default::<HeldDialogs>(Self::id()).this_frame.push((backdrop.response.layer_id, layer)));
+        let dialog = DialogLayer { veil: backdrop.response.layer_id, layer, window: window.id, covered_focus: None };
+        ctx.data_mut(|data| data.get_temp_mut_or_default::<HeldDialogs>(Self::id()).this_frame.push(dialog));
     }
 
-    /// Stack the dialogs held this frame above the other windows, the last one opened on top, and make it the modal
-    /// layer. Dialogs open one over another (Unsaved Changes over New Project), and each one already open keeps its
-    /// place.
-    pub(crate) fn stack(ctx: &egui::Context) {
-        let open = ctx.data_mut(|data| {
-            let held = data.get_temp_mut_or_default::<HeldDialogs>(Self::id());
-            let this_frame = std::mem::take(&mut held.this_frame);
-            held.open.retain(|dialog| this_frame.contains(dialog));
-            for dialog in this_frame {
-                if !held.open.contains(&dialog) {
-                    held.open.push(dialog);
-                }
+    /// Keep the opening order even when the drawing order differs.
+    fn update(&mut self, prior_focus: Option<egui::Id>, project: u64) {
+        if self.project != project {
+            self.project = project;
+            self.root_focus = None;
+            self.pending_focus = None;
+            for dialog in &mut self.open {
+                dialog.covered_focus = None;
             }
-            held.open.clone()
-        });
-        let Some(&(_, top)) = open.last() else { return };
+        }
 
-        let veils: Vec<_> = open.iter().map(|&(veil, _)| veil).collect();
-        ctx.memory_mut(|memory| {
-            memory.areas_mut().set_layer_order(&veils);
-            memory.set_modal_layer(top);
+        let previous = self.open.last().map(|dialog| dialog.layer);
+        if previous.is_none() && !self.this_frame.is_empty() {
+            self.root_focus = prior_focus.or(self.pending_focus);
+        }
+
+        self.open.retain(|dialog| self.this_frame.iter().any(|shown| shown.layer == dialog.layer));
+        for dialog in self.this_frame.drain(..) {
+            if !self.open.iter().any(|open| open.layer == dialog.layer) {
+                self.open.push(dialog);
+            }
+        }
+
+        if previous == self.open.last().map(|dialog| dialog.layer) {
+            return;
+        }
+
+        if let Some(covered) = self.open.iter_mut().find(|dialog| Some(dialog.layer) == previous) {
+            covered.covered_focus = prior_focus.filter(|id| *id != covered.window);
+        }
+
+        // The newly exposed controls are disabled until egui advances its modal layer
+        self.pending_focus = match self.open.last_mut() {
+            Some(dialog) => dialog.covered_focus.take(),
+            None => self.root_focus.take(),
+        };
+    }
+
+    /// Hold input at the last opened dialog. Restore focus only to controls still present in the exposed layer.
+    pub(crate) fn stack(ctx: &egui::Context, prior_focus: Option<egui::Id>, project: u64) {
+        let (repaint, outline) = ctx.memory_mut(|memory| {
+            let previous = memory.top_modal_layer();
+            let held = memory.data.get_temp_mut_or_default::<HeldDialogs>(Self::id());
+            held.update(prior_focus, project);
+
+            let top = held.open.last().copied();
+            let changed = previous != top.map(|dialog| dialog.layer);
+            let restore = if changed { None } else { held.pending_focus.take() };
+            let repaint = held.pending_focus.is_some();
+
+            if let Some(dialog) = top {
+                if held.open.len() == 1 {
+                    memory.areas_mut().set_layer_order(&[dialog.veil]);
+                } else {
+                    let veils: Vec<_> = held.open.iter().map(|entry| entry.veil).collect();
+                    memory.areas_mut().set_layer_order(&veils);
+                }
+
+                memory.set_modal_layer(dialog.layer);
+                if changed {
+                    memory.data.insert_temp(Self::id(), dialog.window);
+                }
+
+                // The window itself is outside the Tab order and egui clears its focus during layout
+                let entering = changed && previous.is_none_or(|layer| layer.order == egui::Order::Middle);
+                if (entering || prior_focus == Some(dialog.window)) && memory.focused().is_none_or(|id| Some(id) == prior_focus) {
+                    memory.request_focus(dialog.window);
+                }
+            } else if previous.is_some() {
+                memory.data.remove::<egui::Id>(Self::id());
+            }
+
+            if let Some(id) = restore
+                && Self::focused_control(memory).is_none()
+                && memory.focus_candidates().iter().any(|candidate| candidate.id == id && top.is_none_or(|dialog| candidate.layer == dialog.layer))
+            {
+                memory.request_focus(id);
+            }
+
+            let outline =
+                top.filter(|dialog| memory.has_focus(dialog.window)).and_then(|dialog| memory.area_rect(dialog.layer.id).map(|rect| (dialog.layer, rect)));
+            (repaint, outline)
         });
+
+        if let Some((layer, rect)) = outline {
+            let style = ctx.global_style();
+            ctx.layer_painter(layer).rect_stroke(rect, style.visuals.window_corner_radius, style.visuals.selection.stroke, egui::StrokeKind::Inside);
+        }
+
+        if repaint {
+            ctx.request_repaint();
+        }
     }
 }

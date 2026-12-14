@@ -13,6 +13,8 @@ use crate::theme::Tokens;
 use crate::widgets::primary_button;
 
 pub fn show(app: &mut TextureCraftApp, ctx: &egui::Context) {
+    let prior_focus = ctx.memory(|memory| memory.focused());
+
     crate::new_project_advanced::show(app, ctx);
     about(app, ctx);
     crate::settings_window::show(app, ctx);
@@ -21,6 +23,7 @@ pub fn show(app: &mut TextureCraftApp, ctx: &egui::Context) {
         crate::project_config::show(app, ctx);
         crate::import_resources::show(app, ctx);
         crate::resources_updater::show(app, ctx);
+        crate::autosave_recovery::show(app, ctx);
     }
     crate::keymap::window(app, ctx);
     crate::export_window::show(app, ctx);
@@ -32,7 +35,8 @@ pub fn show(app: &mut TextureCraftApp, ctx: &egui::Context) {
     reset_ui(app, ctx);
     crate::named_layouts::show(app, ctx);
     crate::generator_preview_window::show(app, ctx);
-    crate::held_dialogs::HeldDialogs::stack(ctx);
+
+    crate::held_dialogs::HeldDialogs::stack(ctx, prior_focus, app.session.project_id);
 }
 
 /// Window ▸ Reset UI asks first: Escape closes the question, Enter answers Reset.
@@ -169,6 +173,7 @@ fn unsaved(app: &mut TextureCraftApp, ctx: &egui::Context) {
             });
         });
     });
+
     if !open || cancel {
         app.ui.windows.unsaved = None;
         #[cfg(not(target_arch = "wasm32"))]
@@ -192,8 +197,25 @@ fn unsaved(app: &mut TextureCraftApp, ctx: &egui::Context) {
             #[cfg(target_arch = "wasm32")]
             file_action(app, ctx, "file.save");
         }
-        // Going ahead anyway: the changes are let go
-        Some(false) => app.session.modified = false,
+        Some(false) => {
+            // Keep the current document dirty until its replacement opens successfully
+            #[cfg(not(target_arch = "wasm32"))]
+            match pending {
+                Unsaved::Open(ref path) => {
+                    app.ui.windows.unsaved = None;
+                    open_project(app, path);
+                    return;
+                }
+                Unsaved::Recover { ref copy, version } => {
+                    app.ui.windows.unsaved = None;
+                    finish_recovery_open(app, copy, version);
+                    return;
+                }
+                _ => {}
+            }
+
+            app.session.modified = false;
+        }
         None if saved_by_dialog => {}
         None => return,
     }
@@ -213,16 +235,19 @@ fn unsaved(app: &mut TextureCraftApp, ctx: &egui::Context) {
             }
         }
         #[cfg(not(target_arch = "wasm32"))]
-        Unsaved::Open(path) => open_path(app, &path),
+        Unsaved::Open(path) => open_project(app, &path),
+        #[cfg(not(target_arch = "wasm32"))]
+        Unsaved::Recover { copy, version } => finish_recovery_open(app, &copy, version),
         Unsaved::Load(name, bytes) => crate::web_files::load(app, &name, std::sync::Arc::unwrap_or_clone(bytes)),
     }
 }
 
 /// A titled tool window; `id` keeps its place across UI languages.
-pub(crate) fn window<'a>(id: &str, title: &str, open: &'a mut bool) -> egui::Window<'a> {
+pub(crate) fn window<'a>(ctx: &egui::Context, id: &str, title: &str, open: &'a mut bool) -> egui::Window<'a> {
     egui::Window::new(RichText::new(title).font(crate::theme::semibold(13.0)).strong())
         .id(egui::Id::unique(id))
         .open(open)
+        .enabled(crate::held_dialogs::HeldDialogs::accepts_input(ctx, id))
         .resizable(true)
         .collapsible(false)
         .default_width(300.0)
@@ -230,18 +255,17 @@ pub(crate) fn window<'a>(id: &str, title: &str, open: &'a mut bool) -> egui::Win
 
 /// A movable, resizable dialog, initially centered; `id` keeps its place across UI languages. The rest of the
 /// interface waits for it while it is open ([`HeldDialogs::hold`](crate::held_dialogs::HeldDialogs::hold)).
-pub(crate) fn dialog<'a>(ctx: &egui::Context, id: &str, title: &str, open: &'a mut bool) -> egui::Window<'a> {
-    if *open {
-        crate::held_dialogs::HeldDialogs::hold(ctx, id);
-    }
-    tool_dialog(ctx, id, title, open)
+pub(crate) fn dialog<'a>(ctx: &egui::Context, id: &str, title: &str, open: &'a mut bool) -> crate::held_dialog::HeldDialog<'a> {
+    let visible = *open;
+    crate::held_dialog::HeldDialog::new(tool_dialog(ctx, id, title, open), visible)
 }
 
-/// A [`dialog`] that works beside the interface, which goes on taking input (the Resources Updater).
+/// A modeless window for work that can continue beside the project, such as resource updates or autosave recovery.
 pub(crate) fn tool_dialog<'a>(ctx: &egui::Context, id: &str, title: &str, open: &'a mut bool) -> egui::Window<'a> {
     egui::Window::new(title.to_owned())
         .id(egui::Id::unique(id))
         .open(open)
+        .enabled(crate::held_dialogs::HeldDialogs::accepts_input(ctx, id))
         .collapsible(false)
         .resizable(true)
         .default_height(0.0)
@@ -779,14 +803,38 @@ fn reimport_mesh(app: &mut TextureCraftApp, path: String) {
 /// Open a project or mesh by path (menus, Recent projects, drag and drop).
 #[cfg(not(target_arch = "wasm32"))]
 pub fn open_path(app: &mut TextureCraftApp, path: &str) {
-    #[cfg(not(target_arch = "wasm32"))]
     if ask_to_save(app, crate::state::Unsaved::Open(path.into())) {
         return;
     }
 
+    open_project(app, path);
+}
+
+/// Open a checked recovery selection, or keep it for revalidation after the save prompt
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn recover_path(app: &mut TextureCraftApp, copy: texturecraft_engine::autosave_cmds::AutosaveCopy, version: u64) {
+    let copy = std::sync::Arc::new(copy);
+    if ask_to_save(app, crate::state::Unsaved::Recover { copy: std::sync::Arc::clone(&copy), version }) {
+        return;
+    }
+
+    open_project(app, &copy.path);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn finish_recovery_open(app: &mut TextureCraftApp, copy: &texturecraft_engine::autosave_cmds::AutosaveCopy, version: u64) {
+    if crate::autosave_recovery::checked_version(app, copy, Some(version)).is_some() {
+        open_project(app, &copy.path);
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn open_project(app: &mut TextureCraftApp, path: &str) {
     if app.run("file.open", json!({"path": path})).is_some() {
         remember(app, path);
         app.ui.mode = Mode::Painting;
+    } else {
+        app.recovery_failed(path);
     }
 }
 

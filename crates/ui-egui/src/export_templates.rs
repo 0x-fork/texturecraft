@@ -742,7 +742,7 @@ pub(crate) fn ask(app: &mut TextureCraftApp, ctx: &egui::Context) {
         ),
     };
     let mut open = true;
-    crate::windows::dialog(ctx, ASK_DIALOG_ID, title, &mut open).default_width(360.0).show(ctx, |ui| {
+    crate::windows::dialog(ctx, ASK_DIALOG_ID, title, &mut open).configure(|window| window.default_width(360.0)).show(ctx, |ui| {
         ui.label(text);
         ui.add_space(8.0);
         ui.horizontal(|ui| {

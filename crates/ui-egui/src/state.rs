@@ -125,6 +125,13 @@ pub struct Windows {
     pub generator_preview: Option<u64>,
 }
 
+impl Windows {
+    /// Both the settings dialog and the standalone editor own the keyboard between recordings.
+    pub(crate) fn editing_shortcuts(&self) -> bool {
+        self.settings || self.shortcuts
+    }
+}
+
 /// An action that replaces or ends the project, held while the project has unsaved changes.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Unsaved {
@@ -136,6 +143,12 @@ pub enum Unsaved {
     /// Open this project or mesh file.
     #[cfg(not(target_arch = "wasm32"))]
     Open(String),
+    /// Recheck the recovery selection after the prompt before opening its archive
+    #[cfg(not(target_arch = "wasm32"))]
+    Recover {
+        copy: std::sync::Arc<texturecraft_engine::autosave_cmds::AutosaveCopy>,
+        version: u64,
+    },
     /// Open a project or mesh file's bytes (picked or dropped in the browser): its name and bytes.
     Load(String, std::sync::Arc<Vec<u8>>),
 }

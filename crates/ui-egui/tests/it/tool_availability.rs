@@ -79,7 +79,7 @@ fn a_fill_layer_greys_the_paint_tools_and_shows_its_own_properties() {
     assert!(shelf_button_disabled(&harness, "Paint (1)"));
     assert!(shelf_button_disabled(&harness, "Polygon fill (4)"));
     assert!(!shelf_button_selected(&harness, "Polygon fill (4)"), "the equipped tool doesn't show as selected while greyed");
-    assert!(!shelf_button_disabled(&harness, "Geometry mask (8)"));
+    assert!(!shelf_button_disabled(&harness, "Geometry mask"));
     assert!(shows_text(&harness, "Properties - Fill"), "a fill layer shows its fill whatever the tool");
     assert!(!shows_text(&harness, "Size"), "a tool that can't act leaves the top bar");
 }
@@ -93,6 +93,10 @@ fn shortcuts_skip_the_tools_the_shelf_greys() {
     harness.run_steps(2);
 
     assert_eq!(harness.state().session.tool.tool, Tool::Paint, "Eraser can't act on a fill layer");
+
+    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Num6);
+    harness.run_steps(2);
+    assert_eq!(harness.state().session.tool.tool, Tool::Paint, "fixed-source cloning also requires a paintable target");
 
     harness.key_press(egui::Key::P);
     harness.run_steps(2);
@@ -174,7 +178,7 @@ fn nothing_selected_asks_for_a_layer() {
     harness.run_steps(4);
 
     assert!(shows_text(&harness, "Select a layer to paint on"));
-    assert!(shelf_button_disabled(&harness, "Geometry mask (8)"));
+    assert!(shelf_button_disabled(&harness, "Geometry mask"));
 }
 
 #[test]
@@ -186,7 +190,7 @@ fn baking_keeps_three_greyed_tools_and_rendering_none() {
     for label in ["Paint (1)", "Eraser (2)", "Polygon fill (4)"] {
         assert!(shelf_button_disabled(&harness, label), "{label}");
     }
-    assert!(harness.query_by_label("Path (7)").is_none());
+    assert!(harness.query_by_label("Path").is_none());
 
     harness.state_mut().ui.mode = Mode::Rendering;
     harness.run_steps(4);
