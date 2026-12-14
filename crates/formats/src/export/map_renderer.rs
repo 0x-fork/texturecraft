@@ -1,12 +1,13 @@
 use rayon::prelude::*;
 use texturecraft_compose::PaddingMaps;
-use texturecraft_core::{TextureSet, TileGrid};
+use texturecraft_compose::orm_export::{OrmExport, OrmExportDevice, OrmSources};
+use texturecraft_core::{AoMixing, BakedMap, Channel, TextureSet, TileGrid};
 use texturecraft_texel::ColorSpace;
 
 use super::rendered_map::RenderedMap;
 use super::{
-    At, Dest, ExportInput, ExportOptions, FileFormat, Padding, PlannedFile, Sampler, check_scaled_block, diffuse_blocks, layout, resize, scale_export_side,
-    tile_side,
+    At, Dest, ExportInput, ExportOptions, FileFormat, Padding, PlannedFile, Sampler, SourceRef, VirtualMap, check_scaled_block, diffuse_blocks, layout, resize,
+    scale_export_side, tile_side,
 };
 use crate::{FormatError, MAX_IMAGE_SIZE, Result};
 
@@ -116,16 +117,13 @@ impl<'a> MapRenderer<'a> {
         }
     }
 
-    pub(super) fn pack_orm(&self, file: &PlannedFile, device: &dyn texturecraft_compose::orm_export::OrmExportDevice) -> Option<((u32, u32), Vec<u8>)> {
-        use super::{SourceRef, VirtualMap};
-        use texturecraft_compose::orm_export::{OrmExport, OrmSources};
-        use texturecraft_core::{AoMixing, BakedMap, Channel};
-
+    pub(super) fn pack_orm(&self, file: &PlannedFile, device: &dyn OrmExportDevice) -> Option<((u32, u32), Vec<u8>)> {
+        // Small exports avoid staging the CPU document on a discrete GPU
+        const MIN_GPU_EXPORT_TEXELS: usize = 1024 * 1024;
         let size = (self.width, self.height);
         let map = self.options.preset.maps.get(file.map)?;
         let pixels = (self.width as usize).checked_mul(self.height as usize)?;
-        // Small exports avoid staging the CPU document on a discrete GPU.
-        if pixels < 1024 * 1024
+        if pixels < MIN_GPU_EXPORT_TEXELS
             || self.grid.is_some()
             || file.tile.is_some()
             || file.format != FileFormat::Png
@@ -138,9 +136,10 @@ impl<'a> MapRenderer<'a> {
         {
             return None;
         }
-        let channels = layout(self.set, map);
+
+        let channel_layout = layout(self.set, map);
         if !matches!(
-            channels.as_slice(),
+            channel_layout.as_slice(),
             [
                 (Dest::R, SourceRef::Virtual { map: VirtualMap::AoMixed, component: 0 }),
                 (Dest::G, SourceRef::Channel { channel: Channel::Roughness, component: 0 }),
@@ -149,6 +148,7 @@ impl<'a> MapRenderer<'a> {
         ) {
             return None;
         }
+
         let sampler = &self.sampler;
         let baked_ao = if self.set.ao_mixing == AoMixing::Multiply && self.set.baked.contains(&BakedMap::AmbientOcclusion) {
             sampler.baked.maps.get(&BakedMap::AmbientOcclusion)
@@ -158,6 +158,7 @@ impl<'a> MapRenderer<'a> {
         if baked_ao.is_some_and(|plane| sampler.baked.resolution != self.width || plane.len() != pixels) {
             return None;
         }
+
         let channels = [Channel::AmbientOcclusion, Channel::Roughness, Channel::Metallic]
             .map(|channel| sampler.comp.channels.get(&channel).filter(|_| self.set.has_channel(channel)));
         let sources = match &self.padding {
@@ -170,6 +171,7 @@ impl<'a> MapRenderer<'a> {
         } else {
             0
         };
+
         let bytes = device.pack_orm(OrmExport { width: self.width, height: self.height, channels, baked_ao, sources, background })?;
         (bytes.len() == pixels.checked_mul(3)?).then_some((size, bytes))
     }

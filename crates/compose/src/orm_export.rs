@@ -1,12 +1,7 @@
 use std::sync::Arc;
 use texturecraft_texel::TileImage;
 
-/// How an output texel finds its source, borrowed until the device accepts the export.
-#[derive(Clone, Copy)]
-pub enum OrmSources<'a> {
-    Coverage(&'a [bool]),
-    Padding { flat: &'a [u32], crossed: &'a [(u32, u32)] },
-}
+pub use crate::{orm_export_device::OrmExportDevice, orm_sources::OrmSources};
 
 /// Authoritative document inputs for a same-size, linear RGB8 occlusion/roughness/metallic export.
 pub struct OrmExport<'a> {
@@ -19,12 +14,4 @@ pub struct OrmExport<'a> {
     pub sources: OrmSources<'a>,
     /// The RGB8 value beyond the padding distance, packed in the low three bytes.
     pub background: u32,
-}
-
-pub trait OrmExportDevice: Send + Sync {
-    /// Apply a changed device-memory limit to subsequent exports and cached inputs.
-    fn set_memory_budget(&self, _bytes: u64) {}
-
-    /// Return tightly packed RGB8 pixels, or decline so the export uses its CPU sampler.
-    fn pack_orm(&self, input: OrmExport<'_>) -> Option<Vec<u8>>;
 }

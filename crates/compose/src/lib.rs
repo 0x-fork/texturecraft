@@ -43,6 +43,8 @@ mod micro_detail;
 pub mod mip_level;
 mod organic;
 pub mod orm_export;
+mod orm_export_device;
+mod orm_sources;
 mod padding_maps;
 pub mod pattern;
 mod pattern_context;

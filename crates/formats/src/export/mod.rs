@@ -14,12 +14,12 @@
 
 use std::collections::{BTreeSet, HashMap, hash_map::Entry};
 use std::io::Cursor;
-use texturecraft_compose::orm_export::OrmExportDevice;
 
 use craft_image_codecs::{ChannelLayout, EncodeOptions, Format as CodecFormat, Image as CodecImage, SampleType};
 use icu_normalizer::DecomposingNormalizerBorrowed;
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
+use texturecraft_compose::orm_export::OrmExportDevice;
 use texturecraft_compose::{BakedMaps, Composite, SeamPaddingInput};
 use texturecraft_core::{AoMixing, BakedMap, BlockScales, Channel, ChannelKind, NormalFormat, Project, TextureSet};
 use texturecraft_geom::glam::Vec3;

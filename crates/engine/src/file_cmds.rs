@@ -22,6 +22,11 @@ use crate::commands::{CommandSpec, always, bad, normal_format_param, strp, u64p}
 use crate::session::{Document, Session};
 use crate::{EngineError, Result, cmd};
 
+/// Portable shortcut text uses Ctrl for the platform command key.
+pub const fn close_shortcut(macos: bool) -> &'static str {
+    if macos { "Ctrl+W" } else { "Ctrl+F4" }
+}
+
 /// export.preview's picture width when the params name none
 const DEFAULT_PREVIEW_SIDE_PIXELS: u32 = 128;
 
@@ -70,14 +75,14 @@ pub fn specs() -> Vec<CommandSpec> {
         ),
         cmd!("file.open", "Open...", ["File"], Some("Ctrl+O"), "{path: .tcraft project or mesh file}", always, open),
         cmd!("file.save", "Save", ["File"], Some("Ctrl+S"), "{path?: .tcraft (default: the project's own file)}", always, save),
-        cmd!("file.saveAs", "Save as...", ["File"], Some("Ctrl+Shift+S"), "{path}", always, save_as),
+        cmd!("file.saveAs", "Save as...", ["File"], None, "{path}", always, save_as),
         cmd!("file.saveCopy", "Save as copy...", ["File"], None, "{path}", always, save_copy),
-        cmd!("file.close", "Close", ["File"], Some("Ctrl+F4"), "{}", always, close),
+        cmd!("file.close", "Close", ["File"], Some(close_shortcut(cfg!(target_os = "macos"))), "{}", always, close),
         cmd!(
             "file.reimportMesh",
             "Reimport mesh",
             ["Edit"],
-            Some("Ctrl+Shift+R"),
+            None,
             "{path?, preserveStrokes?: bool (painted pixels follow the surface when the UVs changed; default false)} → {preserved?: texels re-projected}",
             always,
             reimport
