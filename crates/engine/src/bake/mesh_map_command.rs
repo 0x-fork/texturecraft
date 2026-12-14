@@ -928,7 +928,7 @@ fn with_sync_partners(
             model_patch::apply_patch(&mut model, &changed, command)?;
             let mut patched: BakeSettings = serde_json::from_value(model).map_err(|error| bad(command, error.to_string()))?;
 
-            if unlock && before.common.resolution_height.is_none() {
+            if unlock {
                 let original = &set.bake.common;
                 patched.common.resolution_height = Some(original.resolution_height.unwrap_or(original.resolution));
             }
@@ -1086,6 +1086,23 @@ mod settings_tests {
         let partner = session.doc.project.texture_sets[1].bake.common;
         assert_eq!(partner.resolution, R512);
         assert_eq!(partner.resolution_height, Some(R2048));
+    }
+
+    #[test]
+    fn output_resize_and_unlock_keep_the_sync_partners_height_when_source_is_unlocked() {
+        use BakeResolution::{R512, R1024, R2048};
+
+        let mut session = crate::sample_session(128, 32).unwrap();
+        session.doc.project.texture_sets[0].bake.common.resolution = R1024;
+        session.doc.project.texture_sets[1].bake.common.resolution = R2048;
+        crate::execute(&mut session, "bake.settings", &json!({"ts": 0, "exactTargets": true, "outputSizeLinked": false})).unwrap();
+        let width = R512.pixels();
+
+        crate::execute(&mut session, "bake.settings", &json!({"ts": 0, "outputSizeLinked": false, "resolution": width})).unwrap();
+
+        let sets = &session.doc.project.texture_sets;
+        assert_eq!(sets[0].bake.common.output_size(), (width, R1024.pixels()));
+        assert_eq!(sets[1].bake.common.output_size(), (width, R2048.pixels()));
     }
 
     #[test]
