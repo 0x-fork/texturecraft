@@ -275,10 +275,7 @@ pub fn invoke(app: &mut TextureCraftApp, ctx: &egui::Context, id: &str) {
             let show = !app.session.doc.project.display.projection_gizmos;
             app.run("display.set", serde_json::json!({"projectionGizmos": show}));
         }
-        "ui.selectAllLayers" => {
-            let pass = ctx.cumulative_pass_nr_for(egui::ViewportId::ROOT);
-            ctx.data_mut(|data| data.insert_temp(crate::dock::select_all_request(), pass));
-        }
+        "ui.selectAllLayers" => crate::dock::request_select_all(app, ctx),
         // The viewport reads the resolved key for the duration of the hold.
         "ui.pickLayer" | "ui.hold.stencil" | "ui.hold.clone" | "ui.hold.ignoreStencil" | "ui.hold.resume" => {}
         key if key.starts_with("ui.manipulator.") => app.ui.warp_toolbar.shortcut(key),

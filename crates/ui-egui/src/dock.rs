@@ -104,7 +104,11 @@ pub(crate) fn layers(app: &mut TextureCraftApp, ui: &mut Ui) {
             crate::shelf_drag_ghost::accept(ui.ctx());
         }
     });
-    select_all_layers(app, ui);
+    if ui.ui_contains_pointer() {
+        let pass = ui.ctx().cumulative_pass_nr_for(egui::ViewportId::ROOT);
+        app.layer_panel.hovered_pass = Some(pass);
+        select_all_layers(app, pass);
+    }
 }
 
 /// Close the name editor when its effect leaves the open stack, even while the panel is hidden.
@@ -125,16 +129,16 @@ pub(crate) fn finish_hidden_effect_rename(app: &mut TextureCraftApp) {
     }
 }
 
-pub(crate) fn select_all_request() -> egui::Id {
-    egui::Id::unique("select_all_layers")
+/// Main window shortcuts arrive before Layers draws. A floating window forwards its keys afterwards.
+pub(crate) fn request_select_all(app: &mut TextureCraftApp, ctx: &egui::Context) {
+    let pass = ctx.cumulative_pass_nr_for(egui::ViewportId::ROOT);
+    app.layer_panel.select_all_pass = Some(pass);
+    select_all_layers(app, pass);
 }
 
-/// A user-assigned key selects only the shown rows in the panel under the pointer.
-fn select_all_layers(app: &mut TextureCraftApp, ui: &Ui) {
-    let ctx = ui.ctx();
-    if ui.ui_contains_pointer()
-        && ctx.data_mut(|data| data.remove_temp::<u64>(select_all_request())) == Some(ctx.cumulative_pass_nr_for(egui::ViewportId::ROOT))
-    {
+/// The pointer and shortcut must belong to the same pass so a later hover cannot select anything.
+fn select_all_layers(app: &mut TextureCraftApp, pass: u64) {
+    if app.layer_panel.hovered_pass == Some(pass) && app.layer_panel.select_all_pass.take() == Some(pass) {
         app.run("layer.select", json!({"all": true}));
     }
 }
