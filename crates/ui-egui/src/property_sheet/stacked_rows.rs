@@ -171,6 +171,7 @@ impl PropertySheet<'_> {
         let mut sheet = PropertySheet {
             tokens: self.tokens,
             id: self.id,
+            draft_scope: self.draft_scope,
             scope: self.scope,
             band_scope: self.band_scope,
             named: std::mem::take(&mut self.named),
@@ -298,6 +299,7 @@ impl PropertySheet<'_> {
         let mut second_sheet = PropertySheet {
             tokens,
             id: self.id,
+            draft_scope: self.draft_scope,
             scope: self.scope,
             band_scope: self.band_scope,
             named: Vec::new(),

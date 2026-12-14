@@ -242,6 +242,40 @@ fn a_map_parameter_can_take_the_active_value_and_restore_defaults_only_in_the_ra
 }
 
 #[test]
+fn shift_clicking_another_set_discards_a_pending_bake_value() {
+    let mut harness = four_sets();
+    select(&mut harness, 0, Modifiers::NONE);
+    click(&mut harness, Role::Button, "Ambient Occlusion");
+    let before = settings(&harness);
+    let history = harness.state().session.history_labels().len();
+
+    click(&mut harness, Role::Label, "Secondary Rays value");
+    harness.event(Event::Text("64".into()));
+    harness.run_steps(1);
+    assert!(harness.get_all_by_role(Role::TextInput).any(|field| field.is_focused() && field.accesskit_node().value().as_deref() == Some("64")));
+
+    select(&mut harness, 2, Modifiers::SHIFT);
+
+    let active_name = name(&harness, 2);
+    let row = harness.get_by_role_and_label(Role::Button, &active_name);
+    assert!(row.is_focused());
+    assert_eq!(row.accesskit_node().is_selected(), Some(true));
+    assert_eq!(settings(&harness), before, "the pending value did not edit any texture set");
+    assert_eq!(harness.state().session.history_labels().len(), history);
+
+    click(&mut harness, Role::Label, "Secondary Rays value");
+    harness.event(Event::Text("96".into()));
+    harness.key_press(Key::Enter);
+    harness.run_steps(3);
+
+    let mut expected = before;
+    for set in &mut expected[..3] {
+        set.maps.ao.parameters.rays.rays = 96;
+    }
+    assert_eq!(settings(&harness), expected, "a new edit applies to the new range");
+}
+
+#[test]
 fn enabling_relative_ray_distance_preserves_the_distances_that_fit() {
     let mut harness = four_sets();
     for (set, (distance, relative)) in

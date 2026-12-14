@@ -32,6 +32,7 @@ mod set_picker;
 mod set_picker_purpose;
 mod set_picker_row;
 
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::RangeInclusive;
 
 use bake_set_selection::BakeSetSelection;
@@ -266,7 +267,10 @@ pub fn mesh_map_settings_panel(app: &mut TextureCraftApp, ui: &mut Ui) {
             edits.capture_other_sets(&app.session, range, |settings| settings.maps.parameters_json(selected));
         }
 
-        PropertySheet::show(ui, ("mesh_map_settings_sheet", selected), |sheet| map_settings::show(sheet, selected, &mut settings.maps, restore.inner, edits))
+        PropertySheet::show(ui, ("mesh_map_settings_sheet", selected), |sheet| {
+            sheet.set_draft_scope(bake_draft_scope(&app.session, range));
+            map_settings::show(sheet, selected, &mut settings.maps, restore.inner, edits)
+        })
     });
 
     // Other changes reach the preview through its check of what its picture was made from
@@ -285,8 +289,18 @@ pub(crate) fn poll_live_preview(app: &mut TextureCraftApp, ctx: &egui::Context) 
 pub fn common_settings_panel(app: &mut TextureCraftApp, ui: &mut Ui) {
     edit_settings(app, ui, "bake_common_settings", Some(BakeSyncGroup::Common), |app, ui, settings, range, edits| {
         edits.capture_other_sets(&app.session, range, common_settings::model);
-        PropertySheet::show(ui, "bake_common_sheet", |sheet| common_settings::show(app, sheet, settings, edits))
+        PropertySheet::show(ui, "bake_common_sheet", |sheet| {
+            sheet.set_draft_scope(bake_draft_scope(&app.session, range));
+            common_settings::show(app, sheet, settings, edits)
+        })
     });
+}
+
+fn bake_draft_scope(session: &Session, range: Option<&RangeInclusive<usize>>) -> u64 {
+    // Keep selection-specific keys out of egui's debug ID registry
+    let mut hasher = DefaultHasher::new();
+    (session.project_id, session.mesh_id, session.set_count(), session.ts(), range).hash(&mut hasher);
+    hasher.finish()
 }
 
 /// The map whose settings show: the chosen one, else the first enabled map, else Normal

@@ -563,6 +563,7 @@ fn apply_settings(settings: &mut BakeSettings, params: &Value, command: &str, ex
         }
     }
 
+    let width_before_resize = settings.common.resolution;
     if let Some(patch) = params.get("patch") {
         if patch.get("sync").is_some() {
             return Err(bad(command, "use bake.sync to change sync membership"));
@@ -589,8 +590,10 @@ fn apply_settings(settings: &mut BakeSettings, params: &Value, command: &str, ex
         let common = &mut settings.common;
         if linked {
             common.resolution_height = None;
-        } else {
-            common.resolution_height.get_or_insert(common.resolution);
+        } else if common.resolution_height.is_none() {
+            // An explicit null clears the height before unlocking at the requested width
+            let height = if params.pointer("/patch/common/resolution_height").is_some() { common.resolution } else { width_before_resize };
+            common.resolution_height = Some(height);
         }
     }
 
@@ -926,7 +929,8 @@ fn with_sync_partners(
             let mut patched: BakeSettings = serde_json::from_value(model).map_err(|error| bad(command, error.to_string()))?;
 
             if unlock && before.common.resolution_height.is_none() {
-                patched.common.resolution_height = Some(entry.common.resolution_height.unwrap_or(patched.common.resolution));
+                let original = &set.bake.common;
+                patched.common.resolution_height = Some(original.resolution_height.unwrap_or(original.resolution));
             }
             if one_axis && before.maps.position.parameters.axis == PositionAxis::All && entry.maps.position.parameters.axis != PositionAxis::All {
                 patched.maps.position.parameters.axis = entry.maps.position.parameters.axis;
@@ -1049,6 +1053,71 @@ mod settings_tests {
         let peer = &session.doc.project.texture_sets[1].bake.common;
         assert!(peer.resolution_height.is_some());
         assert_eq!(peer.output_size().1, height);
+    }
+
+    #[test]
+    fn output_resize_and_unlock_keep_each_exact_targets_previous_height() {
+        use BakeResolution::{R512, R1024, R2048};
+
+        let mut session = crate::sample_session(128, 32).unwrap();
+        session.doc.project.texture_sets[0].bake.common.resolution = R1024;
+        session.doc.project.texture_sets[1].bake.common.resolution = R2048;
+        let params = json!({"ts": [0, 1], "exactTargets": true, "outputSizeLinked": false, "resolution": R512.pixels()});
+
+        crate::execute(&mut session, "bake.settings", &params).unwrap();
+
+        for (set, previous_width) in session.doc.project.texture_sets.iter().zip([R1024, R2048]) {
+            assert_eq!(set.bake.common.resolution, R512);
+            assert_eq!(set.bake.common.resolution_height, Some(previous_width));
+        }
+    }
+
+    #[test]
+    fn output_resize_and_unlock_keep_the_sync_partners_previous_height() {
+        use BakeResolution::{R512, R1024, R2048};
+
+        let mut session = crate::sample_session(128, 32).unwrap();
+        session.doc.project.texture_sets[0].bake.common.resolution = R1024;
+        session.doc.project.texture_sets[1].bake.common.resolution = R2048;
+        let params = json!({"ts": 0, "outputSizeLinked": false, "resolution": R512.pixels()});
+
+        crate::execute(&mut session, "bake.settings", &params).unwrap();
+
+        let partner = session.doc.project.texture_sets[1].bake.common;
+        assert_eq!(partner.resolution, R512);
+        assert_eq!(partner.resolution_height, Some(R2048));
+    }
+
+    #[test]
+    fn output_resize_in_a_patch_also_keeps_the_previous_height_on_unlock() {
+        use BakeResolution::{R512, R1024};
+
+        let mut session = crate::sample_session(128, 32).unwrap();
+        session.doc.project.texture_sets[0].bake.common.resolution = R1024;
+        let params = json!({"ts": 0, "outputSizeLinked": false, "patch": {"common": {"resolution": R512}}});
+
+        crate::execute(&mut session, "bake.settings", &params).unwrap();
+
+        let common = session.doc.project.texture_sets[0].bake.common;
+        assert_eq!(common.resolution, R512);
+        assert_eq!(common.resolution_height, Some(R1024));
+    }
+
+    #[test]
+    fn output_resize_and_unlock_honor_an_explicit_height_for_the_sync_group() {
+        use BakeResolution::{R512, R1024, R2048, R4096};
+
+        let mut session = crate::sample_session(128, 32).unwrap();
+        session.doc.project.texture_sets[0].bake.common.resolution = R1024;
+        session.doc.project.texture_sets[1].bake.common.resolution = R2048;
+        let params = json!({"ts": 0, "outputSizeLinked": false, "resolution": R512.pixels(), "patch": {"common": {"resolution_height": R4096}}});
+
+        crate::execute(&mut session, "bake.settings", &params).unwrap();
+
+        for set in &session.doc.project.texture_sets {
+            assert_eq!(set.bake.common.resolution, R512);
+            assert_eq!(set.bake.common.resolution_height, Some(R4096));
+        }
     }
 
     #[test]
