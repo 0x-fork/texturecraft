@@ -475,8 +475,10 @@ system has memory to spare and drop the least recently used across all caches wh
 or they pass `save_ram_percent` of the system's memory. Auto uses a shared 256 MiB allowance
 when native memory readings are unavailable. A number sets an explicit cap in MiB),
 `rotation_speed` (default 2), `zoom_speed` and `wheel_speed` (default 1,
-each from 0.1 to 10) with `zoom_inverse` and `wheel_inverse`, `gpu_raytracing` (false keeps bake
-rays on the CPU), `show_world_axes` (the 3D view's X, Y and Z corner, default true) and `libraries`
+each from 0.1 to 10) with `zoom_inverse` and `wheel_inverse`, `zoom_axis` (`"vertical"` by default
+or `"horizontal"`, for the 3D view's zoom drag and the Zoom navigation button in both views),
+`gpu_raytracing` (false keeps bake rays on the CPU), `show_world_axes` (the 3D view's X, Y and Z
+corner, default true) and `libraries`
 (the folders the shelf scans for saved smart materials and masks). `live_preview_baking` enables
 the automatic Bake mode map preview when the panel's Map Preview switch is also on.
 `show_keyboard_helper`, `only_selected_material_when_painting` and `save_preprocessed_scene_files`
