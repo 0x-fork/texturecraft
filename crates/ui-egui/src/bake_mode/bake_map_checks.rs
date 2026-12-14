@@ -23,6 +23,7 @@ impl BakeMapChecks {
                 (map, uniform.then_some(enabled))
             })
             .collect();
+
         Self { states, updates: BTreeMap::new() }
     }
 
@@ -54,6 +55,7 @@ impl BakeMapChecks {
             before.maps.set_enabled(map, !enabled);
             after.maps.set_enabled(map, enabled);
         }
+
         Some(settings_patch(&before, &after))
     }
 }

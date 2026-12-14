@@ -1,4 +1,5 @@
-use super::bake_setting_edits::{BakeFields, BakeSettingEdits};
+use super::bake_fields::BakeFields;
+use super::bake_setting_edits::BakeSettingEdits;
 use super::controls::choice;
 use crate::i18n::tr;
 use crate::property_sheet::PropertySheet;

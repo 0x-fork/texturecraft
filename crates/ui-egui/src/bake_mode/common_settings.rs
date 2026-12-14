@@ -1,4 +1,5 @@
-use super::bake_setting_edits::{BakeFields, BakeSettingEdits};
+use super::bake_fields::BakeFields;
+use super::bake_setting_edits::BakeSettingEdits;
 use super::controls::{number, section};
 use crate::TextureCraftApp;
 use crate::i18n::tr;
@@ -33,6 +34,16 @@ const BRUSH_RADIUS: std::ops::RangeInclusive<f32> = 0.002..=0.2;
 
 /// Widest dilation the slider offers, in texels (the bake settings command accepts the same)
 const MAX_DILATION_WIDTH: u32 = 128;
+
+/// The settings this panel compares across selected texture sets
+pub(super) fn model(settings: &BakeSettings) -> Value {
+    json!({
+        "common": settings.common,
+        "high_poly": settings.high_poly,
+        "cage": settings.cage,
+        "skew": settings.skew,
+    })
+}
 
 /// The Common Settings, Cage and Skew Correction sections, cage and skew greyed with the reason when they can't apply
 pub(super) fn show(app: &mut TextureCraftApp, sheet: &mut PropertySheet<'_>, settings: &mut BakeSettings, edits: &mut BakeSettingEdits) -> Option<Value> {
@@ -224,21 +235,21 @@ fn output_size(sheet: &mut PropertySheet<'_>, settings: &mut CommonBakeSettings,
         &mut linked,
         tr("Lock Output Size"),
     );
+
     match picked {
         Some((0, size)) => {
             settings.resolution = size;
             fields.set("common.resolution", size);
         }
-        Some((_, size)) => settings.resolution_height = Some(size),
+        Some((_, size)) => {
+            settings.resolution_height = Some(size);
+            fields.set("common.resolution_height", size);
+        }
         None => {}
     }
-    if linked {
-        settings.resolution_height = None;
-    } else if settings.resolution_height.is_none() {
-        settings.resolution_height = Some(settings.resolution);
-    }
-    if linked != was_linked || matches!(picked, Some((1, _))) {
-        fields.set("common.resolution_height", settings.resolution_height);
+
+    if linked != was_linked {
+        fields.set_output_size_linked(linked);
     }
 }
 

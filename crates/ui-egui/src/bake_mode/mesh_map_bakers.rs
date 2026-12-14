@@ -79,14 +79,14 @@ pub(super) fn show(app: &mut TextureCraftApp, ui: &mut Ui, settings: &mut BakeSe
                     SetPicker::open(app, &sync, SetPickerPurpose::Sync(BakeSyncGroup::Common));
                 }
             }
-            presets_menu(app, ui, settings);
+            presets_menu(app, ui, settings, range);
         });
     });
 
     SetPicker::show(app, &ui.ctx().clone());
 
     ui.add_space(RULE_AIR);
-    check_all_row(app, ui, &mut checks);
+    check_all_row(app, ui, &mut checks, range);
     ui.add_space(RULE_AIR);
     let rule = ui.available_rect_before_wrap();
     ui.painter().hline(rule.x_range(), rule.top(), Stroke::new(1.0, Tokens::get(ui.ctx()).separator));
@@ -133,11 +133,12 @@ pub(super) fn show(app: &mut TextureCraftApp, ui: &mut Ui, settings: &mut BakeSe
             data.remove_temp::<Pos2>(drag_from_id);
         }
     });
+
     checks.patch()
 }
 
-/// The Presets menu: save the active set's settings under a name, load or delete a saved one, copy to all sets
-fn presets_menu(app: &mut TextureCraftApp, ui: &mut Ui, settings: &BakeSettings) {
+/// Save the active settings, load a preset into the selection, or explicitly copy to all sets
+fn presets_menu(app: &mut TextureCraftApp, ui: &mut Ui, settings: &BakeSettings, range: Option<&RangeInclusive<usize>>) {
     let (slot, _) = ui.allocate_exact_size(vec2(ROW_BUTTON_SIZE, ROW_BUTTON_SIZE), Sense::hover());
     let button = glyph_button(ui, slot, icon::SLIDERS_HORIZONTAL, tr("Presets"), GlyphLook::Plain);
     egui::Popup::menu(&button).align(egui::RectAlign::BOTTOM_END).align_alternatives(&[egui::RectAlign::BOTTOM_START]).show(|ui| {
@@ -158,12 +159,14 @@ fn presets_menu(app: &mut TextureCraftApp, ui: &mut Ui, settings: &BakeSettings)
             ui.weak(tr("No saved presets"));
         }
 
+        let load_hint =
+            if range.is_some() { tr("Load this preset into the selected texture sets") } else { tr("Load this preset into the active texture set") };
         let mut load = None;
         let mut delete = None;
         for preset in &app.ui.bake_presets {
             ui.horizontal(|ui| {
-                if ui.button(&preset.name).on_hover_text(tr("Load this preset into the active texture set")).clicked() {
-                    load = Some(preset.settings.clone());
+                if ui.button(&preset.name).on_hover_text(load_hint).clicked() {
+                    load = Some(crate::bake_presets::apply_params(json!(app.session.ts()), &preset.settings));
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let label = trf("Delete preset {name}", &[("name", &preset.name)]);
@@ -174,8 +177,8 @@ fn presets_menu(app: &mut TextureCraftApp, ui: &mut Ui, settings: &BakeSettings)
             });
         }
 
-        if let Some(preset) = load {
-            app.run("bake.settings", crate::bake_presets::apply_params(json!(app.session.ts()), &preset));
+        if let Some(params) = load {
+            super::run_settings(app, range, None, params);
             ui.close();
         }
         if let Some(name) = delete {
@@ -195,7 +198,7 @@ fn presets_menu(app: &mut TextureCraftApp, ui: &mut Ui, settings: &BakeSettings)
 }
 
 /// Check All (mixed while only some maps are checked; a click checks them all, or unchecks them when all are) with the ≡ menu at the right
-fn check_all_row(app: &mut TextureCraftApp, ui: &mut Ui, checks: &mut BakeMapChecks) {
+fn check_all_row(app: &mut TextureCraftApp, ui: &mut Ui, checks: &mut BakeMapChecks, range: Option<&RangeInclusive<usize>>) {
     let tokens = Tokens::get(ui.ctx());
     let all_enabled = BakedMap::ALL.into_iter().all(|map| checks.state(map) == Some(true));
     let all_disabled = BakedMap::ALL.into_iter().all(|map| checks.state(map) == Some(false));
@@ -208,12 +211,13 @@ fn check_all_row(app: &mut TextureCraftApp, ui: &mut Ui, checks: &mut BakeMapChe
     let hit = Rect::from_min_max(pos2(rect.left(), rect.top()), pos2(check.right() + THUMBNAIL_AIR + galley.size().x, rect.bottom()));
     let response = ui.interact(hit, ui.scope_id().with("check_all"), Sense::click());
     response.widget_info(|| match state {
-        Some(on) => egui::WidgetInfo::selected(egui::Role::CheckBox, true, on, label),
+        Some(on) => egui::WidgetInfo::selected(egui::Role::CheckBox, ui.is_enabled(), on, label),
         None => egui::WidgetInfo::labeled(egui::Role::CheckBox, ui.is_enabled(), label),
     });
     if state.is_none() {
         ui.ctx().accesskit_node_builder(response.id, |node| node.set_toggled(egui::accesskit::Toggled::Mixed));
     }
+
     paint_check(ui.painter(), &tokens, check, state, response.hovered());
     ui.painter().galley(pos2(check.right() + THUMBNAIL_AIR, rect.center().y - galley.size().y / 2.0), galley, tokens.text);
     crate::property_sheet::paint_keyboard_focus(ui, &response, &tokens);
@@ -223,11 +227,11 @@ fn check_all_row(app: &mut TextureCraftApp, ui: &mut Ui, checks: &mut BakeMapChe
 
     let menu = Rect::from_center_size(pos2(rect.right() - ROW_BUTTON_SIZE / 2.0, rect.center().y), vec2(ROW_BUTTON_SIZE, ROW_BUTTON_SIZE));
     let mut menu_ui = ui.new_child(UiBuilder::new().max_rect(menu));
-    list_menu(app, &mut menu_ui, checks);
+    list_menu(app, &mut menu_ui, checks, range);
 }
 
 /// The ≡ menu beside Check All: check states, and copying them or every setting to other texture sets
-fn list_menu(app: &mut TextureCraftApp, ui: &mut Ui, checks: &mut BakeMapChecks) {
+fn list_menu(app: &mut TextureCraftApp, ui: &mut Ui, checks: &mut BakeMapChecks, range: Option<&RangeInclusive<usize>>) {
     let button = glyph_button(ui, ui.max_rect(), icon::LIST, tr("Mesh Map Bakers Menu"), GlyphLook::Plain);
     egui::Popup::menu(&button).align(egui::RectAlign::BOTTOM_END).align_alternatives(&[egui::RectAlign::BOTTOM_START]).show(|ui| {
         if ui.button(tr("Check All Mesh Maps")).clicked() {
@@ -237,8 +241,9 @@ fn list_menu(app: &mut TextureCraftApp, ui: &mut Ui, checks: &mut BakeMapChecks)
             checks.set_all(false);
         }
         if ui.button(tr("Invert Checked Mesh Maps")).clicked() {
-            BakedMap::ALL.into_iter().for_each(|map| checks.set(map, checks.state(map) != Some(true)));
+            super::run_settings(app, range, None, json!({ "invertMaps": true }));
         }
+
         copy_items(app, ui, &button, "checked", None, [tr("Apply Checked to More Texture Sets..."), tr("Apply Checked to All Texture Sets")]);
         ui.separator();
         copy_items(app, ui, &button, "settings", None, [tr("Sync All Settings to More Texture Sets..."), tr("Sync All Settings to All Texture Sets")]);
@@ -294,6 +299,7 @@ fn row(
     if state.is_none() {
         ui.ctx().accesskit_node_builder(checkbox.id, |node| node.set_toggled(egui::accesskit::Toggled::Mixed));
     }
+
     let is_dragged_over = drag_check(ui, &checkbox, rect, state == Some(true), check_drag, drag_from);
     if let Some(value) = check_drag.filter(|_| is_dragged_over) {
         checks.set(map, value);

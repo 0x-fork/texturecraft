@@ -260,6 +260,7 @@ fn pbr_drop_candidates_and_project_replacement() {
     for file in &files {
         std::fs::write(file, b"fixture").unwrap();
     }
+
     let reference = texturecraft_engine::formats::gray16_png(2, 2, [0.5; 4].into_iter()).unwrap();
     std::fs::write(&files[2], reference).unwrap();
 
@@ -270,12 +271,19 @@ fn pbr_drop_candidates_and_project_replacement() {
         .wgpu()
         .with_context_setup(texturecraft_ui_egui::framework::install_headless)
         .build_eframe(|context| TextureCraftApp::new(context, session));
+
     harness.input_mut().dropped_files = files.iter().cloned().map(dropped_path::handle).collect();
     harness.run_steps(1);
+
     assert!(harness.state().pbr_import.is_some());
-    assert!(harness.state().session.doc.resources.keys().any(|name| name.contains("reference.png")));
+    let pending = harness.state().ui.windows.import_resources.as_ref().expect("loose image queued for Import Resources");
+    assert_eq!(pending.rows.len(), 1);
+    assert_eq!(pending.rows[0].path, files[2]);
+    assert!(!harness.state().session.doc.resources.keys().any(|name| name.contains("reference.png")));
     assert!(!harness.state().session.doc.resources.keys().any(|name| name.contains("m_albedo")));
+
     harness.run_steps(3);
+
     assert!(harness.query_by_label("2 files ignored").is_none());
     assert!(harness.query_by_label("1 files ignored").is_some());
     assert!(harness.get_all_by_role(egui::Role::ComboBox).any(|node| node.value().as_deref() == Some("m_albedo_4k.png")));
@@ -283,9 +291,14 @@ fn pbr_drop_candidates_and_project_replacement() {
 
     assert!(harness.state_mut().run("project.new", serde_json::json!({"mesh": "not-a-mesh"})).is_none());
     assert!(harness.state().pbr_import.is_some());
+
     assert!(harness.state_mut().run("project.new", serde_json::json!({"resolution": 128})).is_some());
+    harness.run_steps(1);
+
     assert!(harness.state().pbr_import.is_none());
+    assert!(harness.state().ui.windows.import_resources.is_none());
     assert!(texturecraft_ui_egui::pbr_import::dropped(harness.state_mut(), &files[1..]).is_empty());
+
     std::fs::remove_dir_all(source_dir).unwrap();
 }
 

@@ -23,7 +23,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "layer.pasteInstance",
             "Paste layer as instance",
             ["Layers"],
-            Some("Ctrl+Shift+V"),
+            None,
             "{} — an instance of the copied layer above the selection",
             can_paste_instance,
             paste_instance

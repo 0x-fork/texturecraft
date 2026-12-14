@@ -313,7 +313,8 @@ impl PropertySheet<'_> {
         })
     }
 
-    /// A value drawn as `text.shown` that turns into a field when clicked; returns the typed value (its `text.suffix` and a leading "×" or "x" allowed), kept in `range`
+    /// A value label that turns into a field when clicked. Applies `finish_edit` to typed numbers.
+    /// If `accept_current` is set, confirming an untouched draft returns the exact current value.
     pub(super) fn value_text_field(
         &mut self,
         id: Id,
@@ -344,6 +345,7 @@ impl PropertySheet<'_> {
             if response.clicked() {
                 self.start_typing(field_id, seeded());
             }
+
             return None;
         };
 

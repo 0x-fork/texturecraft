@@ -6,7 +6,7 @@ use egui::{Align2, CornerRadius, FontId, Rect, Response, Sense, Stroke, StrokeKi
 use egui_phosphor::regular as ic;
 
 use super::number_field::shown_number;
-use super::slider::KNOB_RADIUS;
+use super::slider::{KNOB_RADIUS, kept_in};
 use super::track::Track;
 use super::value_text::ValueText;
 use super::{CONTROL_HEIGHT, CONTROL_RADIUS, FoldSection, ICON_SIZE, PropertySheet, SMALL_TEXT_SIZE, TEXT_SIZE};
@@ -260,7 +260,7 @@ impl PropertySheet<'_> {
         let link = Rect::from_min_size(pos2(first.right() + PAIR_LINK_AIR, line.top()), vec2(PAIR_LINK_WIDTH, CONTROL_HEIGHT));
         let second = Rect::from_min_max(pos2(link.right() + PAIR_LINK_AIR, line.top()), line.max);
 
-        let [(first_value, first_mixed), (other_value, second_mixed)] = values;
+        let [(first_value, first_mixed), (second_value, second_mixed)] = values;
         let first_response = self.dropdown_button(first, &name(first_value), None::<fn(&egui::Painter, Rect)>);
         named_choice(self.ui, &first_response, label, &name(first_value));
         let mut picked = self.hanging_list_with_current(&first_response, first_value, options, &name, first_mixed).map(|value| (0, value));
@@ -290,7 +290,7 @@ impl PropertySheet<'_> {
         self.paint_control_focus(&link_response);
 
         let follows = *linked;
-        let second_value = if follows { first_value } else { other_value };
+        let second_value = if follows { first_value } else { second_value };
         let mut second_ui = self.ui.new_child(UiBuilder::new().max_rect(second));
         if follows {
             second_ui.disable();
@@ -334,9 +334,10 @@ impl PropertySheet<'_> {
         let shown = if decimals > SHORT_DECIMALS && shown.contains('.') { shown.trim_end_matches('0').trim_end_matches('.').to_owned() } else { shown };
         let width = self.text_width(&shown, semibold(TEXT_SIZE)).max(super::VALUE_MIN_WIDTH);
         let value_text = ValueText { label: &label, right: self.right, width, center_y: line.top() + LABEL_CENTER, shown: &shown, suffix: "" };
+
         let round_edit = |edited: f32| {
             let scale = 10_f32.powi(decimals as i32);
-            ((edited * scale).round() / scale).clamp(*range.start(), *range.end())
+            kept_in((edited * scale).round() / scale, &range)
         };
         let typed = self.value_text_field(id, value_text, *value, decimals, accept_current, round_edit);
 
@@ -349,6 +350,7 @@ impl PropertySheet<'_> {
         if dragged.is_some() {
             *value = round_edit(*value);
         }
+
         Self::apply_typed(value, typed, dragged)
     }
 

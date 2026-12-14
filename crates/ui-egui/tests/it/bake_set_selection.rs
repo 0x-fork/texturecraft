@@ -2,7 +2,7 @@ use egui::{Event, Key, Modifiers, PointerButton, Role};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 use texturecraft_engine::Session;
-use texturecraft_engine::core::{BakeSettings, BakedMap};
+use texturecraft_engine::core::{BakeResolution, BakeSettings, BakedMap};
 use texturecraft_ui_egui::TextureCraftApp;
 use texturecraft_ui_egui::docking::Panel;
 use texturecraft_ui_egui::state::Mode;
@@ -20,16 +20,19 @@ fn four_sets() -> Harness<'static, TextureCraftApp> {
         set.bake.maps.ao.parameters.rays.rays = [16, 24, 32, 48][index];
         set.bake.maps.ao.parameters.ground_plane.offset = index as f32 * 0.1;
     }
+
     let mut harness = Harness::builder()
         .with_size(egui::vec2(1600.0, 1500.0))
         .with_context_setup(texturecraft_ui_egui::framework::install_headless)
         .build_eframe(|context| TextureCraftApp::new(context, session));
-    // Exercise settings without starting a background viewport preview
+
+    // Isolate settings edits from background preview jobs
     harness.state_mut().ui.prefs.live_preview_baking = false;
     harness.state_mut().ui.mode = Mode::Baking;
     harness.run_steps(4);
     harness.state_mut().ui.dock.focus(Panel::MeshMapBakers);
     harness.run_steps(3);
+
     harness
 }
 
@@ -62,6 +65,7 @@ fn settings(harness: &Harness<'_, TextureCraftApp>) -> Vec<BakeSettings> {
 fn shift_click_checks_a_mixed_map_and_check_all_changes_only_the_range() {
     let mut harness = four_sets();
     let before = settings(&harness);
+
     select(&mut harness, 0, Modifiers::NONE);
     select(&mut harness, 2, Modifiers::SHIFT);
 
@@ -89,6 +93,56 @@ fn shift_click_checks_a_mixed_map_and_check_all_changes_only_the_range() {
 }
 
 #[test]
+fn inverting_mixed_map_checks_flips_each_selected_sets_own_checks() {
+    let mut harness = four_sets();
+    select(&mut harness, 0, Modifiers::NONE);
+    select(&mut harness, 2, Modifiers::SHIFT);
+    let before = settings(&harness);
+
+    click(&mut harness, Role::Button, "Mesh Map Bakers Menu");
+    click(&mut harness, Role::Button, "Invert Checked Mesh Maps");
+
+    let mut expected = before.clone();
+    for set in &mut expected[..3] {
+        let unchecked = BakedMap::ALL.into_iter().filter(|map| !set.maps.is_enabled(*map)).collect::<Vec<_>>();
+        set.maps.select(unchecked);
+    }
+    assert_eq!(settings(&harness), expected);
+
+    harness.state_mut().session.undo().unwrap();
+
+    assert_eq!(settings(&harness), before);
+}
+
+#[test]
+fn loading_a_preset_replaces_only_the_range_and_keeps_inclusion_and_sync() {
+    let mut harness = four_sets();
+    let mut preset = BakeSettings::default();
+    preset.common.dilation = 7;
+    preset.maps.select([BakedMap::Height]);
+    harness.state_mut().ui.save_bake_preset("Height only", &preset);
+    harness.state_mut().session.doc.project.texture_sets[1].bake.sync.common = false;
+    select(&mut harness, 2, Modifiers::NONE);
+    select(&mut harness, 0, Modifiers::SHIFT);
+    let before = settings(&harness);
+
+    click(&mut harness, Role::Button, "Presets");
+    click(&mut harness, Role::Button, "Height only");
+
+    let mut expected = before.clone();
+    for set in &mut expected[..3] {
+        preset.common.is_enabled = set.common.is_enabled;
+        preset.sync.clone_from(&set.sync);
+        set.clone_from(&preset);
+    }
+    assert_eq!(settings(&harness), expected);
+
+    harness.state_mut().session.undo().unwrap();
+
+    assert_eq!(settings(&harness), before);
+}
+
+#[test]
 fn the_keyboard_range_assigns_mixed_common_settings_in_one_undo_step() {
     let mut harness = four_sets();
     select(&mut harness, 0, Modifiers::NONE);
@@ -107,6 +161,7 @@ fn the_keyboard_range_assigns_mixed_common_settings_in_one_undo_step() {
     harness.run_steps(3);
     let before = settings(&harness);
     let history = harness.state().session.history_labels().len();
+
     click(&mut harness, Role::CheckBox, "Apply Diffusion");
 
     let mut expected = before.clone();
@@ -115,8 +170,50 @@ fn the_keyboard_range_assigns_mixed_common_settings_in_one_undo_step() {
     }
     assert_eq!(settings(&harness), expected, "even a sync partner outside the range keeps its own settings");
     assert_eq!(harness.state().session.history_labels().len(), history + 1);
+
     harness.state_mut().session.undo().unwrap();
+
     assert_eq!(settings(&harness), before);
+}
+
+fn unlock_output_size() -> (Vec<BakeSettings>, Vec<BakeSettings>) {
+    use BakeResolution::{R512, R1024, R2048, R4096};
+
+    let mut harness = four_sets();
+    let sizes = [(R2048, None), (R512, Some(R4096)), (R1024, None), (R2048, None)];
+    for (set, (width, height)) in harness.state_mut().session.doc.project.texture_sets.iter_mut().zip(sizes) {
+        set.bake.common.resolution = width;
+        set.bake.common.resolution_height = height;
+    }
+
+    select(&mut harness, 0, Modifiers::NONE);
+    select(&mut harness, 2, Modifiers::SHIFT);
+    harness.state_mut().ui.dock.focus(Panel::CommonSettings);
+    harness.run_steps(3);
+    let before = settings(&harness);
+
+    click(&mut harness, Role::CheckBox, "Lock Output Size");
+
+    (before, settings(&harness))
+}
+
+#[test]
+fn unlocking_output_size_gives_each_linked_set_its_own_width_as_height() {
+    let (before, after) = unlock_output_size();
+
+    let mut expected = before.clone();
+    for index in [0, 2] {
+        expected[index].common.resolution_height = Some(before[index].common.resolution);
+        assert_eq!(after[index], expected[index]);
+    }
+    assert_eq!(after[3], before[3]);
+}
+
+#[test]
+fn unlocking_output_size_preserves_the_height_of_an_unlinked_peer() {
+    let (before, after) = unlock_output_size();
+
+    assert_eq!(after[1], before[1]);
 }
 
 #[test]
@@ -153,6 +250,7 @@ fn enabling_relative_ray_distance_preserves_the_distances_that_fit() {
         set.bake.maps.ao.parameters.rays.max_distance = distance;
         set.bake.maps.ao.parameters.rays.relative_to_bounding_box = relative;
     }
+
     select(&mut harness, 0, Modifiers::NONE);
     select(&mut harness, 2, Modifiers::SHIFT);
     click(&mut harness, Role::Button, "Ambient Occlusion");
@@ -174,6 +272,7 @@ fn disabling_relative_curvature_radius_preserves_the_radii_that_fit() {
     for (set, radius) in harness.state_mut().session.doc.project.texture_sets.iter_mut().zip([0.3, 5.0, 3.0, 2.0]) {
         set.bake.maps.curvature.parameters.mesh.sampling_radius = radius;
     }
+
     select(&mut harness, 0, Modifiers::NONE);
     select(&mut harness, 2, Modifiers::SHIFT);
     click(&mut harness, Role::Button, "Curvature");
@@ -197,6 +296,7 @@ fn choosing_one_axis_preserves_existing_axes_and_assigns_x_to_all_axis_sets() {
     for (set, axis) in harness.state_mut().session.doc.project.texture_sets.iter_mut().zip([Y, All, Z, All]) {
         set.bake.maps.position.parameters.axis = axis;
     }
+
     select(&mut harness, 0, Modifiers::NONE);
     select(&mut harness, 2, Modifiers::SHIFT);
     click(&mut harness, Role::Button, "Position");
@@ -204,18 +304,22 @@ fn choosing_one_axis_preserves_existing_axes_and_assigns_x_to_all_axis_sets() {
 
     click(&mut harness, Role::ComboBox, "Mode");
     click(&mut harness, Role::ListBoxOption, "One Axis");
+
     assert_eq!(axes(&harness), [Y, X, Z, All]);
 
     click(&mut harness, Role::ComboBox, "Mode");
     click(&mut harness, Role::ListBoxOption, "One Axis");
+
     assert_eq!(axes(&harness), [Y, X, Z, All]);
 
     click(&mut harness, Role::ComboBox, "Axis");
     click(&mut harness, Role::ListBoxOption, "Z");
+
     assert_eq!(axes(&harness), [Z, Z, Z, All]);
 
     click(&mut harness, Role::ComboBox, "Mode");
     click(&mut harness, Role::ListBoxOption, "All Axis");
+
     assert_eq!(axes(&harness), [All; 4]);
 }
 
@@ -225,6 +329,7 @@ fn confirming_a_mixed_rounded_slider_preserves_the_active_value_and_rounds_edits
     for (set, spread) in harness.state_mut().session.doc.project.texture_sets.iter_mut().zip([30.0, 20.0, 12.4, 17.0]) {
         set.bake.maps.ao.parameters.rays.spread = spread;
     }
+
     select(&mut harness, 0, Modifiers::NONE);
     select(&mut harness, 2, Modifiers::SHIFT);
     click(&mut harness, Role::Button, "Ambient Occlusion");
@@ -233,6 +338,7 @@ fn confirming_a_mixed_rounded_slider_preserves_the_active_value_and_rounds_edits
     click(&mut harness, Role::Label, "Spread Angle value");
     harness.key_press(Key::Enter);
     harness.run_steps(3);
+
     assert_eq!(spreads(&harness), [12.4, 12.4, 12.4, 17.0]);
 
     harness.state_mut().session.undo().unwrap();
@@ -242,11 +348,46 @@ fn confirming_a_mixed_rounded_slider_preserves_the_active_value_and_rounds_edits
     harness.run_steps(1);
     harness.key_press(Key::Enter);
     harness.run_steps(3);
+
     assert_eq!(spreads(&harness), [12.0, 12.0, 12.0, 17.0]);
 
     click(&mut harness, Role::Label, "Spread Angle value");
     harness.event(Event::Text("23.6".into()));
     harness.key_press(Key::Enter);
     harness.run_steps(3);
+
     assert_eq!(spreads(&harness), [24.0, 24.0, 24.0, 17.0]);
+}
+
+#[test]
+fn confirming_a_legacy_ray_count_does_not_replace_it_with_the_slider_limit() {
+    use serde_json::json;
+
+    const LEGACY_RAY_COUNT: u32 = 300;
+
+    let mut harness = four_sets();
+    let mut preset = settings(&harness)[2].clone();
+    preset.maps.ao.parameters.rays.rays = LEGACY_RAY_COUNT;
+    assert!(harness.state_mut().run("bake.settings", json!({"ts": 2, "exactTargets": true, "model": preset, "preset": true})).is_some());
+    select(&mut harness, 0, Modifiers::NONE);
+    select(&mut harness, 2, Modifiers::SHIFT);
+    click(&mut harness, Role::Button, "Ambient Occlusion");
+    let before = settings(&harness);
+
+    click(&mut harness, Role::Label, "Secondary Rays value");
+    harness.key_press(Key::Enter);
+    harness.run_steps(3);
+
+    assert_eq!(settings(&harness), before, "an unsupported assignment preserves the active preset and the other ray counts");
+
+    click(&mut harness, Role::Label, "Secondary Rays value");
+    harness.event(Event::Text("128".into()));
+    harness.key_press(Key::Enter);
+    harness.run_steps(3);
+
+    let mut expected = before;
+    for set in &mut expected[..3] {
+        set.maps.ao.parameters.rays.rays = 128;
+    }
+    assert_eq!(settings(&harness), expected, "an explicit supported edit still assigns the value throughout the range");
 }

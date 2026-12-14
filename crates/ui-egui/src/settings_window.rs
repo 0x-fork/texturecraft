@@ -350,7 +350,7 @@ fn row<R>(ui: &mut Ui, label: &str, control: impl FnOnce(&mut Ui, egui::Id) -> R
 }
 
 /// A section caption with the space above it.
-fn section(ui: &mut Ui, title: &str) {
+pub(crate) fn section(ui: &mut Ui, title: &str) {
     ui.add_space(10.0);
     ui.label(caption(tr(title)));
     ui.add_space(2.0);

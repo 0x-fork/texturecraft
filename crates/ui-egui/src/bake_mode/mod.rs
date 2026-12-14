@@ -1,6 +1,7 @@
 //! Bake Mode presentation; persisted settings live in core and edits use engine commands
 
 mod bake_checks;
+mod bake_fields;
 mod bake_map_checks;
 mod bake_paint_brush;
 mod bake_set_selection;
@@ -67,6 +68,7 @@ pub fn texture_sets(app: &mut TextureCraftApp, ui: &mut Ui) {
             let status = ui.small(trf("Editing {count} texture sets. Showing settings for {set}.", &[("count", &count), ("set", &set.name)]));
             ui.ctx().accesskit_node_builder(status.id, |node| node.set_live(egui::accesskit::Live::Polite));
         }
+
         for set_index in 0..count {
             let Some(texture_set) = app.session.doc.project.texture_sets.get(set_index) else { continue };
 
@@ -167,6 +169,7 @@ pub fn texture_sets(app: &mut TextureCraftApp, ui: &mut Ui) {
                 }
             });
         }
+
         if let Some((index, extend)) = chosen {
             BakeSetSelection::select(app, ui.ctx(), index, extend);
             if let Some(&id) = buttons.get(index) {
@@ -241,8 +244,7 @@ fn resolution_menu(ui: &mut Ui, label: &str, text: String, resolution: u32, inhe
 
 /// The Mesh Map Bakers panel: which maps bake and which one Mesh Map Settings shows
 pub fn mesh_map_bakers_panel(app: &mut TextureCraftApp, ui: &mut Ui) {
-    let texture_set = json!(app.session.ts());
-    edit_settings(app, ui, "mesh_map_bakers", texture_set, |app, ui, settings, range, _| mesh_map_bakers::show(app, ui, settings, range));
+    edit_settings(app, ui, "mesh_map_bakers", None, |app, ui, settings, range, _| mesh_map_bakers::show(app, ui, settings, range));
 }
 
 /// The Mesh Map Settings panel: the breadcrumb, then the selected map's parameters
@@ -258,8 +260,12 @@ pub fn mesh_map_settings_panel(app: &mut TextureCraftApp, ui: &mut Ui) {
         })
         .inner
     });
-    let texture_sets = json!(app.session.doc.project.bake_synced_sets(app.session.ts(), BakeSyncGroup::Map(selected)));
-    let changed = edit_settings(app, ui, "mesh_map_settings", texture_sets, |_, ui, settings, _, edits| {
+
+    let changed = edit_settings(app, ui, "mesh_map_settings", Some(BakeSyncGroup::Map(selected)), |app, ui, settings, range, edits| {
+        if map_settings::has_parameters(selected) {
+            edits.capture_other_sets(&app.session, range, |settings| settings.maps.parameters_json(selected));
+        }
+
         PropertySheet::show(ui, ("mesh_map_settings_sheet", selected), |sheet| map_settings::show(sheet, selected, &mut settings.maps, restore.inner, edits))
     });
 
@@ -277,8 +283,8 @@ pub(crate) fn poll_live_preview(app: &mut TextureCraftApp, ctx: &egui::Context) 
 
 /// The Common Settings panel: output, high poly, cage and skew settings
 pub fn common_settings_panel(app: &mut TextureCraftApp, ui: &mut Ui) {
-    let texture_sets = json!(app.session.doc.project.bake_synced_sets(app.session.ts(), BakeSyncGroup::Common));
-    edit_settings(app, ui, "bake_common_settings", texture_sets, |app, ui, settings, _, edits| {
+    edit_settings(app, ui, "bake_common_settings", Some(BakeSyncGroup::Common), |app, ui, settings, range, edits| {
+        edits.capture_other_sets(&app.session, range, common_settings::model);
         PropertySheet::show(ui, "bake_common_sheet", |sheet| common_settings::show(app, sheet, settings, edits))
     });
 }
@@ -293,14 +299,14 @@ fn edit_settings(
     app: &mut TextureCraftApp,
     ui: &mut Ui,
     scroll_id: &str,
-    texture_sets: Value,
+    sync_group: Option<BakeSyncGroup>,
     contents: impl FnOnce(&mut TextureCraftApp, &mut Ui, &mut BakeSettings, Option<&RangeInclusive<usize>>, &mut BakeSettingEdits) -> Option<Value>,
 ) -> bool {
     let set_index = app.session.ts();
     let Some(before) = app.session.doc.project.texture_sets.get(set_index).map(|texture_set| texture_set.bake.clone()) else { return false };
 
     let range = BakeSetSelection::range(ui.ctx(), &app.session);
-    let mut edits = BakeSettingEdits::new(&app.session, range.as_ref());
+    let mut edits = BakeSettingEdits::default();
     let mut settings = before.clone();
     let explicit = egui::ScrollArea::vertical()
         .id_salt(scroll_id)
@@ -314,17 +320,33 @@ fn edit_settings(
 
     let mut patch = settings_patch(&before, &settings);
     let position_one_axis = edits.position_one_axis;
+    let output_size_linked = edits.output_size_linked;
     edits.apply(&mut patch);
     if let (Some(fields), Some(Value::Object(explicit))) = (patch.as_object_mut(), explicit) {
         fields.extend(explicit);
     }
 
-    let exact = range.is_some();
-    let targets = range.map_or(texture_sets, |range| json!(range.collect::<Vec<_>>()));
-    let mut params = json!({ "ts": targets, "exactTargets": exact, "patch": patch, "merge": merge });
+    let mut params = json!({ "merge": merge });
+    params["patch"] = patch;
     if let Some(one_axis) = position_one_axis {
         params["positionOneAxis"] = json!(one_axis);
     }
+    if let Some(linked) = output_size_linked {
+        params["outputSizeLinked"] = json!(linked);
+    }
+
+    run_settings(app, range.as_ref(), sync_group, params)
+}
+
+/// A Shift range overrides the panel's usual sync group or active set
+fn run_settings(app: &mut TextureCraftApp, range: Option<&RangeInclusive<usize>>, sync_group: Option<BakeSyncGroup>, mut params: Value) -> bool {
+    if let Some(range) = range {
+        params["ts"] = Value::Array(range.clone().map(Value::from).collect());
+        params["exactTargets"] = Value::Bool(true);
+    } else if let Some(group) = sync_group {
+        params["ts"] = json!(app.session.doc.project.bake_synced_sets(app.session.ts(), group));
+    }
+
     app.run("bake.settings", params).is_some()
 }
 

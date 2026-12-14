@@ -32,6 +32,7 @@ pub(super) fn choice<T: Copy + PartialEq>(sheet: &mut PropertySheet<'_>, label: 
         *value = picked;
         return true;
     }
+
     false
 }
 
@@ -51,8 +52,10 @@ pub(super) fn number(
 pub(super) fn integer(sheet: &mut PropertySheet<'_>, label: &str, value: &mut u32, range: std::ops::RangeInclusive<u32>, accept_current: bool) -> bool {
     let mut number_value = *value as f32;
     if sheet.slider_above(label, &mut number_value, *range.start() as f32..=*range.end() as f32, 0, accept_current).is_some() {
-        *value = (number_value.round() as u32).clamp(*range.start(), *range.end());
+        // The slider bounds edits and preserves the original on untouched confirmation
+        *value = number_value as u32;
         return true;
     }
+
     false
 }
