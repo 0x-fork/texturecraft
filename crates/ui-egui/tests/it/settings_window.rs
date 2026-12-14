@@ -8,7 +8,9 @@ use texturecraft_ui_egui::settings_window::{
     DEFAULT_LIBRARY_NOTE, GPU_RAYTRACING_UNAVAILABLE, PROJECT_OPEN_NOTE, SHORTCUT_ERRORS, SettingsPage, gpu_raytracing_check,
 };
 use texturecraft_ui_egui::state::{LibraryLocation, Prefs, UiState};
+use texturecraft_ui_egui::ui_state_store::UiStateStore;
 use texturecraft_ui_egui::unavailable::NOT_AVAILABLE;
+use texturecraft_ui_egui::zoom_axis::ZoomAxis;
 use texturecraft_ui_egui::{TextureCraftApp, menus};
 
 use crate::memory_storage::MemoryStorage;
@@ -53,6 +55,31 @@ fn type_into(h: &mut Harness<'_, TextureCraftApp>, label: &str, text: &str) {
     h.run_steps(2);
     h.get_by_role_and_label(Role::TextInput, label).type_text(text);
     h.run_steps(2);
+}
+
+#[test]
+fn the_zoom_axis_is_committed_by_ok_and_restored_from_ui_storage() {
+    let mut harness = harness(texturecraft_engine::sample_session(128, 32).unwrap());
+    let mut storage = MemoryStorage::default();
+    open_settings(&mut harness);
+
+    let zoom_axis = harness.get_by_role_and_label(Role::ComboBox, "Zoom axis");
+    assert_eq!(zoom_axis.value().as_deref(), Some("Vertical"));
+    zoom_axis.scroll_to_me();
+    harness.run_steps(3);
+    harness.get_by_role_and_label(Role::ComboBox, "Zoom axis").focus();
+    harness.run_steps(2);
+    press_key(&mut harness, Key::Enter);
+    click(&mut harness, "Horizontal");
+
+    assert_eq!(harness.get_by_role_and_label(Role::ComboBox, "Zoom axis").value().as_deref(), Some("Horizontal"));
+    assert_eq!(harness.state().ui.prefs.zoom_axis, ZoomAxis::Vertical);
+
+    click(&mut harness, "OK");
+    UiStateStore::new(None).save(&harness.state().ui, &mut storage);
+    let reloaded = UiStateStore::new(None).load(Some(&storage)).expect("stored UI state");
+
+    assert_eq!(reloaded.prefs.zoom_axis, ZoomAxis::Horizontal);
 }
 
 #[test]
