@@ -167,6 +167,31 @@ fn escape_closes_it() {
 }
 
 #[test]
+fn the_viewport_popup_waits_while_about_is_open() {
+    let mut h = harness();
+    let center = view_center(&h);
+    click(&mut h, PointerButton::Secondary, center);
+    let popup = h.ctx.memory(|memory| memory.area_rect(properties_popup::area_id())).unwrap();
+    let has_popup_slider = |h: &Harness<'_, TextureCraftApp>| h.query_all_by_role_and_label(Role::Slider, "Size").any(|node| popup.contains_rect(node.rect()));
+    assert!(has_popup_slider(&h));
+
+    // The native menu can invoke About without sending a pointer press to the viewport
+    let ctx = h.ctx.clone();
+    texturecraft_ui_egui::menus::invoke(h.state_mut(), &ctx, "ui.about");
+    h.run_steps(1);
+
+    assert!(!has_popup_slider(&h), "the popup is hidden from the first dialog frame");
+    h.run_steps(SETTLE_FRAMES);
+    assert!(h.query_by_role_and_label(Role::Window, "About TextureCraft").is_some());
+    assert!(!has_popup_slider(&h), "the popup stays hidden while About owns input");
+
+    h.state_mut().ui.windows.about = false;
+    h.run_steps(SETTLE_FRAMES);
+
+    assert!(has_popup_slider(&h), "the popup is usable again after About closes");
+}
+
+#[test]
 fn dragging_its_size_slider_changes_the_brush() {
     let mut harness = harness();
     let center = view_center(&harness);

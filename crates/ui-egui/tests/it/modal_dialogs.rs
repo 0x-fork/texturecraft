@@ -193,6 +193,31 @@ fn a_dialog_under_another_one_leaves_its_keys_to_the_one_on_top() {
     assert!(!h.state().ui.windows.confirm_reset_ui, "Escape answers it once it is on top again");
 }
 
+#[test]
+fn escape_closes_export_before_cancelling_the_symmetry_point_pick() {
+    let mut h = harness();
+    h.state_mut().run("tool.brush", json!({"symmetryX": true})).unwrap();
+    h.state_mut().picking_symmetry_plane = true;
+    h.run_steps(2);
+
+    let ctx = h.ctx.clone();
+    texturecraft_ui_egui::menus::invoke(h.state_mut(), &ctx, "ui.export");
+    h.run_steps(3);
+    assert!(h.state().ui.windows.export);
+    assert!(h.state().picking_symmetry_plane);
+
+    h.key_press(Key::Escape);
+    h.run_steps(3);
+
+    assert!(!h.state().ui.windows.export, "Escape closes the top Export dialog");
+    assert!(h.state().picking_symmetry_plane, "the pick waits behind Export");
+
+    h.key_press(Key::Escape);
+    h.run_steps(3);
+
+    assert!(!h.state().picking_symmetry_plane, "Escape cancels the pick with no dialog open");
+}
+
 fn accessibility_click(h: &mut Harness<'_, TextureCraftApp>, (target_node, target_tree): (egui::accesskit::NodeId, egui::accesskit::TreeId)) {
     h.input_mut().events.push(egui::Event::AccessKitActionRequest(egui::accesskit::ActionRequest {
         action: egui::accesskit::Action::Click,

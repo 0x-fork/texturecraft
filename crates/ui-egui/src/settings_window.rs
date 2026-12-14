@@ -508,7 +508,7 @@ fn general(
         let toggle = ui.checkbox(&mut automatic, tr("Auto"));
         toggle.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, toggle.enabled(), automatic, tr("Auto GPU memory budget")));
         toggle.on_hover_text(tr(
-            "This session uses the graphics driver's allocation limits. Auto frees cached layer inputs and retries when a GPU allocation fails. The budget in megabytes applies only to cached layer inputs. When the cache exceeds the budget, TextureCraft frees inputs from other texture sets, least recently used first. The active texture set keeps its inputs even if they exceed the budget.",
+            "This session uses the graphics driver's allocation limits. Auto frees cached layer inputs and retries when a GPU allocation fails. When the layer cache exceeds the selected budget, TextureCraft frees inputs from other texture sets, least recently used first. The active texture set keeps its inputs even if they exceed the budget. Compatible desktop texture exports use the CPU when their GPU working buffers exceed the selected budget.",
         ));
         prefs.gpu_memory_budget_mb = match (automatic, prefs.gpu_memory_budget_mb) {
             (true, _) => 0,

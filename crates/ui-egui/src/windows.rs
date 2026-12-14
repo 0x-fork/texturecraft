@@ -36,6 +36,8 @@ pub fn show(app: &mut TextureCraftApp, ctx: &egui::Context) {
     crate::named_layouts::show(app, ctx);
     crate::generator_preview_window::show(app, ctx);
 
+    // The viewport popup needs this pass's dialogs before it registers input
+    crate::properties_popup::show(app, ctx);
     crate::held_dialogs::HeldDialogs::stack(ctx, prior_focus, app.session.project_id);
 }
 

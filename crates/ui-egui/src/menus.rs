@@ -661,11 +661,16 @@ pub fn shortcuts(app: &mut TextureCraftApp, ctx: &egui::Context) {
             // The open list, dialog or export input handles the key
         } else if any_modal && !export_is_top {
             // The interface behind the dialog waits for its answer
-        } else if escape_is_free && app.layer_pick_list.is_some() && input.consume_key(Modifiers::NONE, Key::Escape) {
+        } else if !export_is_top && escape_is_free && app.layer_pick_list.is_some() && input.consume_key(Modifiers::NONE, Key::Escape) {
             // The list opens over an armed eyedropper or point pick, so it closes first
             app.layer_pick_list = None;
         } else if app.picking_color.is_some() && input.consume_key(Modifiers::NONE, Key::Escape) {
+            // The screen color pick owns Escape even with Export open
             app.picking_color = None;
+        } else if export_is_top {
+            if escape_is_free {
+                crate::export_window::keys_in(app, input);
+            }
         } else if point_pick_armed && input.consume_key(Modifiers::NONE, Key::Escape) {
             cancel_point_pick = true;
         } else if !escape_is_free {
@@ -678,8 +683,6 @@ pub fn shortcuts(app: &mut TextureCraftApp, ctx: &egui::Context) {
             crate::id_color_pick::IdColorPick::end(app);
         } else if app.picking_symmetry_plane && input.consume_key(Modifiers::NONE, Key::Escape) {
             app.picking_symmetry_plane = false;
-        } else if export_is_top {
-            crate::export_window::keys_in(app, input);
         } else if app.ui.mode == Mode::Painting && input.consume_key(Modifiers::NONE, Key::Escape) {
             app.session.cancel_stroke();
             app.session.cancel_path();

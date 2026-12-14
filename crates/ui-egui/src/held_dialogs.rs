@@ -28,6 +28,14 @@ impl HeldDialogs {
         ctx.memory(|memory| memory.top_modal_layer().is_some())
     }
 
+    /// Viewport popups also wait for dialogs registered in this pass.
+    pub(crate) fn blocks_background_popup(ctx: &egui::Context) -> bool {
+        ctx.memory_mut(|memory| {
+            // egui reports the modal layer from the previous pass
+            memory.top_modal_layer().is_some() || !memory.data.get_temp_mut_or_default::<Self>(Self::id()).this_frame.is_empty()
+        })
+    }
+
     /// Focusing the window itself leaves Enter to the dialog's default action.
     pub(crate) fn focused_control(memory: &egui::Memory) -> Option<egui::Id> {
         memory.focused().filter(|id| Some(*id) != memory.data.get_temp::<egui::Id>(Self::id()))
