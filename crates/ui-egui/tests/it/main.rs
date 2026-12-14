@@ -135,6 +135,7 @@ mod view2d_tiles;
 mod view_mode_picker;
 mod viewport_focus;
 mod window_menu_684;
+mod zoom_axis;
 
 mod filter_card;
 mod filter_colour;

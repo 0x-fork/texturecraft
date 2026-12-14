@@ -1,5 +1,8 @@
 //! An open dialog holds the input: the menus, panels and shortcuts behind it wait for its answer (#1018).
 
+#[cfg(not(target_arch = "wasm32"))]
+mod dropped_path;
+
 use egui::{Key, Modifiers, ViewportCommand, ViewportEvent, ViewportId};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
@@ -288,6 +291,48 @@ fn the_system_close_request_waits_while_a_dialog_is_open() {
     if !cfg!(target_os = "macos") {
         assert!(!close(&mut h), "the clean project can close after the dialog is answered");
     }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_file_drop_cannot_replace_a_project_while_configuration_holds_its_draft() {
+    let mut h = harness();
+    let dir = super::temp_dir::TempDir::new("modal-project-drop");
+    let path = dir.join("replacement.tcraft");
+    let mut replacement = texturecraft_engine::sample_session(256, 64).unwrap();
+    replacement.doc.project.name = "Replacement".into();
+    std::fs::write(&path, replacement.to_project_bytes().unwrap()).unwrap();
+    let dropped = std::sync::Arc::new(dropped_path::DroppedPath(path));
+
+    let ctx = h.ctx.clone();
+    texturecraft_ui_egui::menus::invoke(h.state_mut(), &ctx, "ui.projectConfig");
+    h.run_steps(3);
+    h.get_by_role_and_label(egui::Role::TextInput, "Project name").focus();
+    h.run_steps(2);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    h.get_by_role_and_label(egui::Role::TextInput, "Project name").type_text("Keep this draft");
+    h.run_steps(2);
+    assert!(!h.state().session.modified, "the dialog has a draft on a clean project");
+    assert_eq!(h.state().ui.windows.project_config.as_ref().unwrap().draft_name.as_deref(), Some("Keep this draft"));
+    let original = h.state().session.project_id;
+
+    h.input_mut().dropped_files.push(dropped.clone());
+    h.run_steps(2);
+
+    assert_eq!(h.state().session.project_id, original, "the drop cannot replace the project behind the dialog");
+    assert_eq!(h.state().ui.windows.project_config.as_ref().unwrap().draft_name.as_deref(), Some("Keep this draft"));
+
+    h.get_by_label("Cancel").click();
+    h.run_steps(3);
+    h.get_by_role_and_label(egui::Role::Button, "Resources Updater").click();
+    h.run_steps(3);
+    assert!(h.state().ui.windows.resources_updater.is_some());
+    assert_eq!(h.state().session.project_id, original, "the blocked drop is not replayed");
+
+    h.input_mut().dropped_files.push(dropped);
+    h.run_steps(2);
+
+    assert_eq!(project_name(&h), "Replacement", "the modeless updater leaves file drops available");
 }
 
 #[cfg(not(target_arch = "wasm32"))]

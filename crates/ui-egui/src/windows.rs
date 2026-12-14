@@ -151,7 +151,7 @@ fn unsaved(app: &mut TextureCraftApp, ctx: &egui::Context) {
     } else {
         trf("Save the changes to {name} first?", &question_args)
     };
-    dialog(ctx, "unsaved", tr("Unsaved Changes"), &mut open).show(ctx, |ui| {
+    dialog(ctx, UNSAVED_DIALOG_ID, tr("Unsaved Changes"), &mut open).show(ctx, |ui| {
         ui.label(question);
         ui.add_space(8.0);
 
@@ -227,7 +227,7 @@ fn unsaved(app: &mut TextureCraftApp, ctx: &egui::Context) {
 
     app.ui.windows.unsaved = None;
     match pending {
-        Unsaved::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+        Unsaved::Quit => app.close_after_quit_prompt(ctx),
         Unsaved::Command(id) => crate::menus::invoke(app, ctx, &id),
         Unsaved::CreateProject(opening_id) => {
             if !crate::new_project_advanced::finish_create(app, opening_id) && discard_after_create {
@@ -640,6 +640,8 @@ pub(crate) const MATERIALX_EXT: &str = "mtlx";
 
 /// The Reset UI question's dialog id, whose Escape and Enter `menus::shortcuts` handles
 pub(crate) const RESET_UI_DIALOG_ID: &str = "reset_ui";
+/// The Unsaved Changes dialog, including the frame after it accepts Quit.
+pub(crate) const UNSAVED_DIALOG_ID: &str = "unsaved";
 /// Project Configuration's dialog id, whose Escape and Enter `menus::shortcuts` handles
 pub(crate) const PROJECT_CONFIG_DIALOG_ID: &str = "project_config";
 /// Import Resources' dialog id, whose Escape and Enter `menus::shortcuts` handles

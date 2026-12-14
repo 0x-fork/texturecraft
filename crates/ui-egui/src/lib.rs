@@ -249,6 +249,7 @@ pub mod web_files;
 pub mod widgets;
 pub mod windows;
 mod worker_preview;
+pub mod zoom_axis;
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -496,6 +497,8 @@ pub struct TextureCraftApp {
     pub file_dialogs: file_dialogs::FileDialogs,
     /// Project whose unsaved-changes dialog can still answer.
     prompt_project_id: u64,
+    /// A project whose accepted Quit will return as a close event on the next frame.
+    confirmed_quit_project: Option<u64>,
     /// A manual save running on the desktop archive writer.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) save_job: Option<manual_save::SaveJob>,
@@ -689,6 +692,7 @@ impl TextureCraftApp {
             #[cfg(not(target_arch = "wasm32"))]
             file_dialogs: file_dialogs::FileDialogs::new(cc.egui_ctx.clone()),
             prompt_project_id: project_id,
+            confirmed_quit_project: None,
             #[cfg(not(target_arch = "wasm32"))]
             save_job: None,
             #[cfg(not(target_arch = "wasm32"))]
@@ -1513,6 +1517,12 @@ impl eframe::App for TextureCraftApp {
         }
 
         self.poll_paint_release(ctx);
+
+        // A drop behind a dialog must not enter the paint input queue for later replay
+        if !raw_input.dropped_files.is_empty() && held_dialogs::HeldDialogs::active(ctx) {
+            raw_input.dropped_files.clear();
+        }
+
         self.paint_release.order_input(raw_input, ctx, self.session.project_id);
         self.before_input(ctx);
 
@@ -1598,8 +1608,12 @@ impl eframe::App for TextureCraftApp {
             self.run_file_dialog_answers();
         }
         web_files::poll(self);
-        let dropped = ctx.input(|input| input.raw.dropped_files.clone());
-        web_files::dropped_files(self, ctx, &dropped);
+
+        // A previously queued drop may reach logic after a dialog has opened
+        if ctx.input(|input| !input.raw.dropped_files.is_empty()) && !held_dialogs::HeldDialogs::active(ctx) {
+            let dropped = ctx.input(|input| input.raw.dropped_files.clone());
+            web_files::dropped_files(self, ctx, &dropped);
+        }
 
         self.poll_bake(ctx);
         self.bake_map_thumbnails.retain_mesh(self.session.mesh_id);
