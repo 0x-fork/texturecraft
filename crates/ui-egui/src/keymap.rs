@@ -408,7 +408,16 @@ impl Bindings {
             self.commands.clear();
             for binding in bindings() {
                 if let Some(text) = keymap.get(binding.id) {
-                    self.commands.extend(text.lines().filter_map(|key| button::Button::parse(key, platform)).map(|button| (button, binding.id)));
+                    for button in text.lines().filter_map(|key| button::Button::parse(key, platform)) {
+                        if button.is_plain_left() {
+                            // A previous recorder could move the only paint gesture to a command
+                            if self.mouse.iter().all(|gestures| !gestures.contains(&button)) {
+                                self.mouse[Mouse::Tool as usize].push(button);
+                            }
+                        } else {
+                            self.commands.push((button, binding.id));
+                        }
+                    }
                 }
             }
             self.conflicts.take();
@@ -675,6 +684,20 @@ fn display_for(text: &str, platform: Platform) -> Cow<'_, str> {
     }
 }
 
+// A developer build may have no font for the Mac key symbols
+fn settings_shortcut<'a>(ctx: &egui::Context, text: &'a str, platform: Platform) -> Cow<'a, str> {
+    let label = display_for(text, platform);
+    if platform.is_mac()
+        && !label.is_ascii()
+        && !ctx.fonts_mut(|fonts| fonts.has_glyphs(&egui::FontId::default(), &label))
+        && let Some(chord) = parse(text)
+    {
+        return Cow::Owned(chord.spoken(platform));
+    }
+
+    label
+}
+
 /// Whether the shortcuts in `edited` (kept in step with the working copy) have an item that
 /// shares its shortcut with another.
 pub(crate) fn has_conflict(edited: &Bindings) -> bool {
@@ -727,7 +750,12 @@ pub(crate) fn actions_page(ui: &mut egui::Ui, keymap: &mut Keymap, recorder: &Bi
     crate::settings_window::section(ui, n_("ACTIONS"));
     for b in bindings() {
         for row in unavailable_before(b.id) {
-            locked_row(ui, row.label, display_for(default_for(row, edited.map.platform()).unwrap_or(""), edited.map.platform()).as_ref(), NOT_AVAILABLE);
+            locked_row(
+                ui,
+                row.label,
+                settings_shortcut(&ctx, default_for(row, edited.map.platform()).unwrap_or(""), edited.map.platform()).as_ref(),
+                NOT_AVAILABLE,
+            );
         }
         if b.id == Hold::PickLayer.binding().id {
             crate::settings_window::section(ui, n_("MOUSE SHORTCUTS"));

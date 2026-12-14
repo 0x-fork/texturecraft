@@ -1,4 +1,4 @@
-use super::{Binding, Bindings, Mouse, button::Button, default_for, display_for, format_shortcut};
+use super::{Binding, Bindings, Mouse, button::Button, default_for, format_shortcut, settings_shortcut};
 use craft_keymap::Platform;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -42,7 +42,11 @@ impl Action {
         }
     }
 
-    pub(super) fn display(self, key: &str, platform: Platform) -> String {
-        if let Some(button) = Button::parse(key, platform) { button.text(Some(platform)).replace(" + ", "+") } else { display_for(key, platform).into_owned() }
+    pub(super) fn display(self, ctx: &egui::Context, key: &str, platform: Platform) -> String {
+        if let Some(button) = Button::parse(key, platform) {
+            button.text(Some(platform)).replace(" + ", "+")
+        } else {
+            settings_shortcut(ctx, key, platform).into_owned()
+        }
     }
 }

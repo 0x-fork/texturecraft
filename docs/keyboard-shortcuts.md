@@ -15,7 +15,9 @@ Hold the keys you want, then press the button. A combination can have up to thre
 inputs, including modifiers and the button. For example, record Shift+S+LMB by holding
 Shift and S and pressing the left button. To use it, hold the same combination while
 moving the pointer. You can also record a mouse button on a command, such as Shift+LMB.
-The button takes over that combination in the viewport. Other alternatives stay intact.
+A plain left click cancels command recording and activates the control you clicked.
+The left button alone stays available for mouse gestures such as painting.
+Other combinations take effect in the viewport and leave the remaining alternatives intact.
 Menus and controls outside the viewport keep their normal buttons.
 
 **Modifiers shortcuts** changes which keys you hold for the stencil, clone source,

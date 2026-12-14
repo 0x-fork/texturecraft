@@ -700,6 +700,34 @@ fn shortcuts_are_suspended_throughout_settings() {
 }
 
 #[test]
+fn clicking_ok_while_recording_keeps_save_and_the_paint_gesture() {
+    let mut h = harness(texturecraft_engine::sample_session(128, 32).unwrap());
+    let original = h.state().ui.keymap.clone();
+    open_settings(&mut h);
+    click(&mut h, "Shortcuts");
+    click(&mut h, "Edit the shortcut of Save project");
+
+    let pos = h.get_by_label("OK").rect().center();
+    for pressed in [true, false] {
+        h.event(Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Modifiers::NONE });
+        h.run_steps(2);
+    }
+
+    assert!(!h.state().ui.windows.settings, "OK should work on the first click");
+    assert_eq!(h.state().ui.keymap, original);
+}
+
+#[test]
+fn mac_shortcuts_render_in_settings() {
+    let mut h = harness(texturecraft_engine::sample_session(128, 32).unwrap());
+    h.ctx.set_os(egui::os::OperatingSystem::Mac);
+    open_settings(&mut h);
+    click(&mut h, "Shortcuts");
+
+    assert!(h.query_by_label("⌘S").is_some() || h.query_by_label("Cmd+S").is_some());
+}
+
+#[test]
 fn keyboard_and_mouse_alternatives_can_be_edited_separately() {
     let mut h = harness(texturecraft_engine::sample_session(128, 32).unwrap());
     open_settings(&mut h);

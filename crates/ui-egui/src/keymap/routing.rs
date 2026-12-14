@@ -1,6 +1,6 @@
 //! Retain the logical button through release, including outside the original viewport.
 
-use super::{Bindings, Mouse, SETTINGS_CAPTURE, button::Button, capture::Capture, route::Route};
+use super::{Bindings, Mouse, SETTINGS_CAPTURE, action::Action, button::Button, capture::Capture, route::Route};
 use craft_keymap::Mods;
 use egui::PointerButton::{Primary, Secondary};
 use egui::{Context, Event, Id, RawInput};
@@ -53,7 +53,7 @@ impl Bindings {
         }
         let mut held = ctx.input(|input| input.keys_down.clone());
         let capture_id = Id::unique(SETTINGS_CAPTURE);
-        let recording = blocked && ctx.data(|data| data.get_temp::<Capture>(capture_id)).is_some_and(|capture| capture.accepts_button());
+        let mut recording = if blocked { ctx.data(|data| data.get_temp::<Capture>(capture_id)).filter(|capture| capture.accepts_button()) } else { None };
         let mut moves = 0;
         let mut editor_input = false;
         for (index, event) in input.events.iter_mut().enumerate() {
@@ -78,7 +78,14 @@ impl Bindings {
                         let raw = Button { button: *button, mods: Mods::from_egui(modifiers, platform), key: keys.next() };
                         let single = keys.next().is_none();
                         let chord = raw.normalized(self.dispatcher.layout());
-                        let route = if recording {
+
+                        // A plain click should activate the control under it without displacing the paint tool
+                        if raw.is_plain_left() && recording.is_some_and(|capture| matches!(capture.action, Action::Command(_))) {
+                            ctx.data_mut(|data| data.remove::<Capture>(capture_id));
+                            recording = None;
+                        }
+
+                        let route = if recording.is_some() {
                             ctx.data_mut(|data| data.insert_temp(capture_id.with("button"), (single && raw.fits()).then_some(chord)));
                             Some(Route::Consume)
                         } else if blocked || egui::Popup::is_any_open(ctx) || ctx.memory(|memory| memory.top_modal_layer().is_some()) {

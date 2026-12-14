@@ -32,6 +32,22 @@ fn start(h: &mut Harness<'_, TextureCraftApp>, layer: u64, text: &str) {
 }
 
 #[test]
+fn cut_removes_label_text_and_keeps_the_layer() {
+    let (mut h, layer) = harness();
+    let original = name(&h, layer);
+    h.ctx.set_os(egui::os::OperatingSystem::Mac);
+    start(&mut h, layer, "New label");
+    h.key_press_modifiers(Modifiers::MAC_CMD | Modifiers::COMMAND, Key::A);
+    h.run_steps(2);
+
+    h.event(egui::Event::Cut);
+    h.run_steps(3);
+
+    assert_eq!(name(&h, layer), original);
+    assert!(h.state().ui.rename.as_ref().unwrap().1.is_empty());
+}
+
+#[test]
 fn enter_renames_and_undo_works_afterwards() {
     let (mut h, layer) = harness();
     let before = name(&h, layer);

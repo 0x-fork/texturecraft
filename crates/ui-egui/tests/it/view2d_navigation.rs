@@ -409,3 +409,17 @@ fn swapping_tool_and_menu_buttons_moves_the_tool_in_the_view() {
     drag(&mut harness, PointerButton::Secondary, Modifiers::NONE, start(view), vec2(35.0, 16.0));
     assert_ne!(painted(&harness), before);
 }
+
+#[test]
+fn a_saved_plain_click_command_cannot_take_painting_away() {
+    let (mut harness, view) = app();
+    let before = painted(&harness);
+    harness.state_mut().ui.keymap.insert("mouse.tool".into(), String::new());
+    harness.state_mut().ui.keymap.insert("ui.hideUi".into(), "LMB".into());
+    harness.run_steps(2);
+
+    drag(&mut harness, PointerButton::Primary, Modifiers::NONE, start(view), vec2(35.0, 16.0));
+
+    assert!(!harness.state().ui.hide_ui);
+    assert_ne!(painted(&harness), before);
+}

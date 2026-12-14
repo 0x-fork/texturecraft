@@ -31,7 +31,7 @@ pub(super) fn row(ui: &mut Ui, keymap: &mut Keymap, edited: &Bindings, action: A
                         };
                         ui.label(RichText::new(text).color(Tokens::get(ui.ctx()).accent));
                     } else if let Some(key) = keys.get(slot) {
-                        ui.label(action.display(key, platform));
+                        ui.label(action.display(ui.ctx(), key, platform));
                     } else {
                         ui.label(RichText::new("—").weak()).on_hover_text(tr("Unassigned"));
                     }

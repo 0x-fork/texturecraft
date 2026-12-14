@@ -66,6 +66,10 @@ impl Button {
         self
     }
 
+    pub(super) fn is_plain_left(self) -> bool {
+        self.button == Primary && self.mods.is_none() && self.key.is_none()
+    }
+
     pub(super) fn fits(self) -> bool {
         fits(self.mods, 1 + usize::from(self.key.is_some()))
     }
