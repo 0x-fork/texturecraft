@@ -29,7 +29,7 @@ layer clipboard, and `effect.paste {layer?, target?}` adds it to another layer's
 is the active one), and `{layer, range: true}` / `{layer, toggle: true}` do what Shift+click and
 Ctrl+click do in the Layers panel. `layer.select {layer, target}` takes `content`, `mask`, or
 the ID of an effect on the layer or on the mask it draws with. `layer.select {all: true}`
-(Ctrl+A with the pointer over the Layers panel) selects every shown row of the active texture
+selects every shown row of the active texture
 set, including folder rows and layers in open folders. `{layer, toggle: true}` on the only selected
 layer leaves nothing selected. `layer.visible {layers, layer}` gives every listed layer the
 opposite of `layer`'s visibility (the Layers panel's eye uses `{layer}` and acts on that layer
@@ -173,6 +173,12 @@ linear. The same digits are two different colours: `"#c8102e"` is `[0.578, 0.005
 `[0.784, 0.063, 0.180]` (its hex digits over 255) paints the lighter `#e54776`. Pass a colour from
 a design tool or a brand guide as hex. A single number is a linear grey.
 For a colour selection, `effect.set` accepts only linear `[r, g, b]` arrays in its `colors` list.
+
+`viewport.quickMask.toggleEdit` enables the quick mask if necessary and toggles editing.
+`viewport.quickMask.clear` stops editing, discards temporary coverage and disables the mask.
+`tool.clone.relative` keeps a source offset across strokes. `tool.clone.absolute` starts each
+stroke at the selected source. See the [platform shortcuts](keyboard-shortcuts.md).
+
 
 `tool.cloneSource {uv: [u, v]}` (or `{x, y}` for a point on the mesh, or `{clear: true}`) sets the
 Clone tool's source. The source belongs to the active texture set: selecting another texture set
@@ -824,7 +830,7 @@ a copy).
 Saved cameras (`Project.cameras`, stored in the `.tcraft` file) are the camera bookmarks.
 `camera.add {name?}` saves the current view, `camera.list` lists them (`current` is the one the view
 is at), `camera.select {index? | name?}` restores one, `camera.rename {index? | name?, to}` and
-`camera.remove {index? | name?}` edit them. `camera.bookmark1` … `camera.bookmark9` (Ctrl+1 … Ctrl+9)
+`camera.remove {index? | name?}` edit them. `camera.bookmark1` … `camera.bookmark9`
 go to the first nine. Commands jump straight to the view; the desktop UI glides there over about a third
 of a second.
 
@@ -834,7 +840,7 @@ of a second.
 (`"all"`, the default, F) or of the active texture set's geometry only (`"selection"`), keeping the
 current angles. The orbit pivot (`camera.get` `target`) is the framed center, so `camera.orbit` and the
 Alt+drag orbit turn around the object being painted even with a floor plane or other helper geometry in
-the mesh. `viewport.frameSelection` (Shift+F) is the same as `target: "selection"`; a set with no triangles
+the mesh. `viewport.frameSelection` is the same as `target: "selection"`; a set with no triangles
 frames the whole mesh. Both return the camera like `camera.get`.
 In the app, `viewport.frame` also resets the 2D view (pan, zoom and rotation), as F does, on the next 2D draw. This happens only when the layout is not `Only3D` and the mode is not `Rendering`; otherwise the previous pan, zoom and rotation stay. In a UV tile set the reset frames tile 1001, or the lowest tile when tile 1001 is absent. The engine alone has no 2D view state.
 
@@ -955,8 +961,8 @@ with `material.apply` instead. The command rejects linked MaterialCraft fills. T
 - `effect.add.colorSelection {layer?, color?, tolerance?}` and `mask.add.heightCombination {layer?}` add a
   colour selection or a compare mask (this layer's height against the layers below) to a layer's mask,
   making the mask first when it has none; both return `{effect}`.
-- `mask.copy {layer?}` (Ctrl+Alt+C) copies the mask a layer draws with, painted pixels included, and
-  `mask.paste {layer?}` (Ctrl+Alt+V) replaces the layer's own mask with it in one undo step (an instance
+- `mask.copy {layer?}` copies the mask a layer draws with, painted pixels included, and
+  `mask.paste {layer?}` replaces the layer's own mask with it in one undo step (an instance
   gets a mask of its own), in any texture set; the pixels are resampled to that set's size.
 - `effect.filter.restoreDefaults {effect?}` puts a filter's parameters back to its defaults (name,
   channels and blending stay) and returns `{changed}`.
