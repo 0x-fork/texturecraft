@@ -15,6 +15,7 @@ use texturecraft_engine::formats::export::sanitize_file_stem;
 use texturecraft_engine::formats::mesh_import::MESH_EXTENSIONS;
 
 use crate::TextureCraftApp;
+use crate::held_dialogs::HeldDialogs;
 use crate::i18n::{tr, trf};
 
 /// What File › Open accepts: projects and meshes.
@@ -211,22 +212,42 @@ pub fn dropped(app: &mut TextureCraftApp, ctx: &egui::Context, file: &egui::Drop
     }
 }
 
+/// The desktop import queue can accept images while either of its owning forms is open.
+pub(crate) fn accepts_drop(modal: Option<egui::LayerId>, path: &std::path::Path) -> bool {
+    modal.is_none_or(|layer| {
+        cfg!(not(target_arch = "wasm32"))
+            && [crate::windows::IMPORT_RESOURCES_DIALOG_ID, crate::windows::PROJECT_CONFIG_DIALOG_ID].into_iter().any(|id| HeldDialogs::layer(id) == layer)
+            && is_image_path(path)
+    })
+}
+
+fn is_image_path(path: &std::path::Path) -> bool {
+    path.extension().and_then(|extension| extension.to_str()).is_some_and(|extension| IMAGE_EXTS.iter().any(|image| extension.eq_ignore_ascii_case(image)))
+}
+
 pub(crate) fn dropped_files(app: &mut TextureCraftApp, ctx: &egui::Context, files: &[egui::DroppedFileHandle]) {
+    let modal = HeldDialogs::input_layer(ctx, &app.ui.windows);
+    let allowed_files = files.iter().filter(|file| accepts_drop(modal, file.path()));
     #[cfg(not(target_arch = "wasm32"))]
     {
-        let _ = ctx;
-        if files.is_empty() {
+        let paths: Vec<_> = allowed_files.map(|file| file.path().to_path_buf()).collect();
+        if paths.is_empty() {
+            return;
+        }
+
+        // Images accepted by an open form join the resource queue without opening a PBR dialog
+        if modal.is_some() {
+            dropped_paths(app, paths);
             return;
         }
 
         // Folders, archives and groups of named PBR maps get first choice of files
-        let paths: Vec<_> = files.iter().map(|file| file.path().to_path_buf()).collect();
         let pbr_indices = crate::pbr_import::dropped(app, &paths);
         let loose_paths = paths.into_iter().enumerate().filter_map(|(index, path)| pbr_indices.binary_search(&index).is_err().then_some(path));
         dropped_paths(app, loose_paths);
     }
     #[cfg(target_arch = "wasm32")]
-    for file in files {
+    for file in allowed_files {
         dropped(app, ctx, file);
     }
 }
@@ -239,8 +260,7 @@ fn dropped_paths(app: &mut TextureCraftApp, paths: impl IntoIterator<Item = std:
     let mut images = Vec::new();
 
     for path in paths {
-        let extension = path.extension().and_then(|extension| extension.to_str()).unwrap_or("");
-        if IMAGE_EXTS.iter().any(|image| extension.eq_ignore_ascii_case(image)) {
+        if is_image_path(&path) {
             images.push(path);
             continue;
         }
@@ -249,6 +269,7 @@ fn dropped_paths(app: &mut TextureCraftApp, paths: impl IntoIterator<Item = std:
         crate::import_resources::queue_dropped_images(app, std::mem::take(&mut images), &mut rejection_announced);
 
         let display_path = path.display().to_string();
+        let extension = path.extension().and_then(|extension| extension.to_str()).unwrap_or("");
         if MATERIAL_EXTS.iter().any(|material| extension.eq_ignore_ascii_case(material)) {
             app.run("material.load", serde_json::json!({ "path": display_path }));
         } else {

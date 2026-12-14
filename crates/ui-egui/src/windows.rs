@@ -13,6 +13,8 @@ use crate::theme::Tokens;
 use crate::widgets::primary_button;
 
 pub fn show(app: &mut TextureCraftApp, ctx: &egui::Context) {
+    let prior_focus = ctx.memory(|memory| memory.focused());
+
     crate::new_project_advanced::show(app, ctx);
     about(app, ctx);
     crate::settings_window::show(app, ctx);
@@ -33,6 +35,10 @@ pub fn show(app: &mut TextureCraftApp, ctx: &egui::Context) {
     reset_ui(app, ctx);
     crate::named_layouts::show(app, ctx);
     crate::generator_preview_window::show(app, ctx);
+
+    // The viewport popup needs this pass's dialogs before it registers input
+    crate::properties_popup::show(app, ctx);
+    crate::held_dialogs::HeldDialogs::stack(ctx, prior_focus, app.session.project_id);
 }
 
 /// Window ▸ Reset UI asks first: Escape closes the question, Enter answers Reset.
@@ -52,7 +58,7 @@ fn reset_ui(app: &mut TextureCraftApp, ctx: &egui::Context) {
 
     let mut open = true;
     let (mut reset, mut cancel) = (false, false);
-    dialog(ctx, "reset_ui", tr("Reset UI"), &mut open).show(ctx, |ui| {
+    dialog(ctx, RESET_UI_DIALOG_ID, tr("Reset UI"), &mut open).show(ctx, |ui| {
         ui.label(tr("Reset the panels, view settings and interface language to their defaults? Other preferences and shortcuts stay."));
         ui.add_space(8.0);
 
@@ -147,7 +153,7 @@ fn unsaved(app: &mut TextureCraftApp, ctx: &egui::Context) {
     } else {
         trf("Save the changes to {name} first?", &question_args)
     };
-    dialog(ctx, "unsaved", tr("Unsaved Changes"), &mut open).show(ctx, |ui| {
+    dialog(ctx, UNSAVED_DIALOG_ID, tr("Unsaved Changes"), &mut open).show(ctx, |ui| {
         ui.label(question);
         ui.add_space(8.0);
 
@@ -169,6 +175,7 @@ fn unsaved(app: &mut TextureCraftApp, ctx: &egui::Context) {
             });
         });
     });
+
     if !open || cancel {
         app.ui.windows.unsaved = None;
         #[cfg(not(target_arch = "wasm32"))]
@@ -222,7 +229,7 @@ fn unsaved(app: &mut TextureCraftApp, ctx: &egui::Context) {
 
     app.ui.windows.unsaved = None;
     match pending {
-        Unsaved::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+        Unsaved::Quit => app.close_after_quit_prompt(ctx),
         Unsaved::Command(id) => crate::menus::invoke(app, ctx, &id),
         Unsaved::CreateProject(opening_id) => {
             if !crate::new_project_advanced::finish_create(app, opening_id) && discard_after_create {
@@ -238,20 +245,29 @@ fn unsaved(app: &mut TextureCraftApp, ctx: &egui::Context) {
 }
 
 /// A titled tool window; `id` keeps its place across UI languages.
-pub(crate) fn window<'a>(id: &str, title: &str, open: &'a mut bool) -> egui::Window<'a> {
+pub(crate) fn window<'a>(ctx: &egui::Context, id: &str, title: &str, open: &'a mut bool) -> egui::Window<'a> {
     egui::Window::new(RichText::new(title).font(crate::theme::semibold(13.0)).strong())
         .id(egui::Id::unique(id))
         .open(open)
+        .enabled(crate::held_dialogs::HeldDialogs::accepts_input(ctx, id))
         .resizable(true)
         .collapsible(false)
         .default_width(300.0)
 }
 
-/// A movable, resizable dialog, initially centered; `id` keeps its place across UI languages.
-pub(crate) fn dialog<'a>(ctx: &egui::Context, id: &str, title: &str, open: &'a mut bool) -> egui::Window<'a> {
+/// A movable, resizable dialog, initially centered; `id` keeps its place across UI languages. The rest of the
+/// interface waits for it while it is open ([`HeldDialogs::hold`](crate::held_dialogs::HeldDialogs::hold)).
+pub(crate) fn dialog<'a>(ctx: &egui::Context, id: &str, title: &str, open: &'a mut bool) -> crate::held_dialog::HeldDialog<'a> {
+    let visible = *open;
+    crate::held_dialog::HeldDialog::new(tool_dialog(ctx, id, title, open), visible)
+}
+
+/// A modeless window for work that can continue beside the project, such as resource updates or autosave recovery.
+pub(crate) fn tool_dialog<'a>(ctx: &egui::Context, id: &str, title: &str, open: &'a mut bool) -> egui::Window<'a> {
     egui::Window::new(title.to_owned())
         .id(egui::Id::unique(id))
         .open(open)
+        .enabled(crate::held_dialogs::HeldDialogs::accepts_input(ctx, id))
         .collapsible(false)
         .resizable(true)
         .default_height(0.0)
@@ -411,7 +427,7 @@ fn about(app: &mut TextureCraftApp, ctx: &egui::Context) {
     let name = crate::os_window::name();
     // A Nightly window names its channel in the title too; the stable title keeps its translations.
     let title = if name == "TextureCraft" { tr("About TextureCraft").to_owned() } else { trf("About {app}", &[("app", &name)]) };
-    dialog(ctx, "about", &title, &mut open).show(ctx, |ui| {
+    dialog(ctx, ABOUT_DIALOG_ID, &title, &mut open).show(ctx, |ui| {
         ui.vertical_centered(|ui| {
             ui.label(RichText::new(name).size(22.0).strong().color(tk.text_strong));
             ui.label(trf("Version {version}", &[("version", &crate::os_window::display_version())]));
@@ -623,6 +639,17 @@ pub fn load_layout(app: &mut TextureCraftApp) {
 /// The extension of MaterialX documents (`file.importMaterialX`)
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const MATERIALX_EXT: &str = "mtlx";
+
+/// About can own input before its window is drawn.
+pub(crate) const ABOUT_DIALOG_ID: &str = "about";
+/// The Reset UI question's dialog id, whose Escape and Enter `menus::shortcuts` handles
+pub(crate) const RESET_UI_DIALOG_ID: &str = "reset_ui";
+/// The Unsaved Changes dialog, including the frame after it accepts Quit.
+pub(crate) const UNSAVED_DIALOG_ID: &str = "unsaved";
+/// Project Configuration's dialog id, whose Escape and Enter `menus::shortcuts` handles
+pub(crate) const PROJECT_CONFIG_DIALOG_ID: &str = "project_config";
+/// Import Resources' dialog id, whose Escape and Enter `menus::shortcuts` handles
+pub(crate) const IMPORT_RESOURCES_DIALOG_ID: &str = "import_resources";
 
 /// Add the MaterialX material at `path` as a layer, logging what it could not read. Returns whether it was added.
 #[cfg(not(target_arch = "wasm32"))]

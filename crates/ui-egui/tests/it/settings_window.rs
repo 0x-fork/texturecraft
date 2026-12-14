@@ -443,6 +443,24 @@ fn a_shortcut_edited_on_the_shortcuts_page_applies_on_ok() {
 }
 
 #[test]
+fn a_covered_shortcut_recorder_leaves_escape_to_the_top_dialog() {
+    let mut h = harness(texturecraft_engine::sample_session(128, 32).unwrap());
+    open_settings(&mut h);
+    click(&mut h, "Shortcuts");
+    let save = texturecraft_ui_egui::keymap::bindings().iter().find(|binding| binding.id == "file.save").unwrap();
+    click(&mut h, &format!("Edit the shortcut of {}", save.label));
+    assert!(h.query_by_label("Press a key...").is_some());
+
+    h.state_mut().ui.windows.confirm_reset_ui = true;
+    h.run_steps(3);
+    h.key_press(Key::Escape);
+    h.run_steps(3);
+
+    assert!(!h.state().ui.windows.confirm_reset_ui, "Escape answers the top question");
+    assert!(h.query_by_label("Press a key...").is_some(), "the covered recorder keeps waiting");
+}
+
+#[test]
 fn a_library_location_is_added_removed_and_kept() {
     let mut h = harness(Session::closed().unwrap());
     let folder = std::env::temp_dir().join(format!("tc-settings-library-{}", std::process::id()));

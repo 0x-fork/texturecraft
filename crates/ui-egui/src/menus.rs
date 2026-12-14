@@ -459,13 +459,11 @@ fn menu_item(app: &mut TextureCraftApp, ctx: &egui::Context, ui: &mut egui::Ui, 
     }
 }
 
-/// Global shortcuts: the catalog's and every engine command's (defaults or the user's keymap),
-/// plus the fixed brush keys.
-/// Keys pressed in a floating panel's own OS window run the shortcuts the main window's keys do.
+/// Keys from a floating panel run the app's configured shortcuts when the main window allows them.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn forwarded_shortcuts(app: &mut TextureCraftApp, ctx: &egui::Context, mut events: Vec<egui::Event>, held: Modifiers) {
     // Keys blocked now must not run later, once the modal or key capture has closed
-    if events.is_empty() || app.ui.windows.editing_shortcuts() || crate::keymap::capturing(ctx) || crate::updates_ui::blocks_input(app) {
+    if events.is_empty() || app.ui.windows.editing_shortcuts() || crate::keymap::capturing(ctx) || crate::docking::input_blocked(app, ctx) {
         return;
     }
 
@@ -478,7 +476,7 @@ pub fn forwarded_shortcuts(app: &mut TextureCraftApp, ctx: &egui::Context, mut e
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) fn dispatch_forwarded_shortcuts(app: &mut TextureCraftApp, ctx: &egui::Context, events: Vec<egui::Event>, held: Modifiers) {
-    if app.ui.windows.editing_shortcuts() || crate::keymap::capturing(ctx) || crate::updates_ui::blocks_input(app) {
+    if app.ui.windows.editing_shortcuts() || crate::keymap::capturing(ctx) || crate::docking::input_blocked(app, ctx) {
         return;
     }
 
@@ -537,7 +535,9 @@ fn recovery_takes_escape(app: &TextureCraftApp, ctx: &egui::Context) -> bool {
 
 /// Runs the commands bound to the keys pressed this frame, with no widget but the viewport focused, outside key capture
 pub fn shortcuts(app: &mut TextureCraftApp, ctx: &egui::Context) {
-    if app.ui.windows.editing_shortcuts() || crate::keymap::capturing(ctx) {
+    let modal = crate::held_dialogs::HeldDialogs::input_layer(ctx, &app.ui.windows);
+    let settings_layer = crate::held_dialogs::HeldDialogs::layer(crate::settings_window::SETTINGS_WINDOW_ID);
+    if modal.is_none_or(|layer| layer == settings_layer) && (app.ui.windows.editing_shortcuts() || crate::keymap::capturing(ctx)) {
         return;
     }
 
@@ -586,8 +586,11 @@ pub fn shortcuts(app: &mut TextureCraftApp, ctx: &egui::Context) {
 
     let nothing_focused = !crate::framework::widget_has_keyboard(ctx);
 
-    // A dialog closes on Escape itself
-    let modal_open = ctx.memory(|memory| memory.top_modal_layer().is_some());
+    // A modal (egui's own, or one of our dialogs) holds the keys; egui's modals close on Escape themselves
+    let any_modal = modal.is_some();
+
+    // A dialog answers its own keys only while it is on top: one opened over it (Unsaved Changes) answers first
+    let on_top = |id: &str| modal.is_none_or(|layer| layer == crate::held_dialogs::HeldDialogs::layer(id));
     let over_set_list = crate::texture_set_list::pointer_over(ctx);
     let mut set_list_keys = (false, false);
     let log_copies = crate::log_panel::takes_copy(app, ctx);
@@ -600,7 +603,7 @@ pub fn shortcuts(app: &mut TextureCraftApp, ctx: &egui::Context) {
         }
 
         // Escape and Enter answer the Reset UI question first, even when a shortcut binds them
-        let confirming_reset = app.ui.windows.confirm_reset_ui;
+        let confirming_reset = app.ui.windows.confirm_reset_ui && on_top(crate::windows::RESET_UI_DIALOG_ID);
         if confirming_reset && !popup_open {
             crate::windows::reset_ui_keys(app, input, nothing_focused);
         }
@@ -611,17 +614,23 @@ pub fn shortcuts(app: &mut TextureCraftApp, ctx: &egui::Context) {
         }
 
         // F2 renames the selected template on Output templates, before its 3D view binding
-        if app.ui.windows.export && app.ui.export.tab == 1 && app.ui.export.ask.is_none() && input.consume_key(Modifiers::NONE, Key::F2) {
+        if app.ui.windows.export
+            && on_top(crate::export_window::DIALOG_ID)
+            && app.ui.export.tab == 1
+            && app.ui.export.ask.is_none()
+            && input.consume_key(Modifiers::NONE, Key::F2)
+        {
             app.ui.export.rename_key = true;
         }
 
         // Keep the texture set list's shortcuts inactive behind a dialog
-        if over_set_list && !modal_open {
+        if over_set_list && !any_modal {
             let menu = input.consume_key(Modifiers::SHIFT, Key::F10) || input.consume_key(Modifiers::NONE, Key::Menu);
             set_list_keys = (input.consume_key(Modifiers::NONE, Key::F2), menu);
         }
 
-        let commands = app.bindings.dispatch(input);
+        // Nothing behind a modal runs from a shortcut
+        let commands = if any_modal { Vec::new() } else { app.bindings.dispatch(input) };
         for copy in copies {
             if !input.events.contains(&copy) {
                 input.events.push(copy);
@@ -629,31 +638,39 @@ pub fn shortcuts(app: &mut TextureCraftApp, ctx: &egui::Context) {
         }
 
         let export = &app.ui.export;
-        let escape_is_free = !popup_open && !picker_open && !modal_open;
+        let escape_is_free = !popup_open && !picker_open;
+        let export_is_top = app.ui.windows.export && on_top(crate::export_window::DIALOG_ID);
 
         // Local export inputs handle Escape during drawing
         let export_input_active = app.ui.windows.export && (export.field_had_keyboard || export.pending_drop.is_some() || export.renaming.is_some());
         if confirming_reset {
             // Its keys were handled before the shortcuts ran
-        } else if escape_is_free && export.ask.is_some() && input.consume_key(Modifiers::NONE, Key::Escape) {
+        } else if escape_is_free && export.ask.is_some() && on_top(crate::export_templates::ASK_DIALOG_ID) && input.consume_key(Modifiers::NONE, Key::Escape) {
             // The Output templates question: Escape answers it with the safe choice
             app.ui.export.ask = None;
-        } else if app.ui.windows.project_config.is_some() {
+        } else if app.ui.windows.project_config.is_some() && on_top(crate::windows::PROJECT_CONFIG_DIALOG_ID) {
             // Its keys are Escape (close) and Enter (OK); a stroke in progress isn't touched
             #[cfg(not(target_arch = "wasm32"))]
             crate::project_config::keys_in(app, input, nothing_focused, popup_open);
-        } else if app.ui.windows.import_resources.is_some() {
+        } else if app.ui.windows.import_resources.is_some() && on_top(crate::windows::IMPORT_RESOURCES_DIALOG_ID) {
             #[cfg(not(target_arch = "wasm32"))]
             crate::import_resources::keys_in(app, input, nothing_focused, popup_open);
         } else if recovery_takes_escape {
             // Recovery handled Escape before shortcuts
-        } else if popup_open || modal_open || export_input_active {
+        } else if popup_open || export_input_active {
             // The open list, dialog or export input handles the key
-        } else if escape_is_free && app.layer_pick_list.is_some() && input.consume_key(Modifiers::NONE, Key::Escape) {
+        } else if any_modal && !export_is_top {
+            // The interface behind the dialog waits for its answer
+        } else if !export_is_top && escape_is_free && app.layer_pick_list.is_some() && input.consume_key(Modifiers::NONE, Key::Escape) {
             // The list opens over an armed eyedropper or point pick, so it closes first
             app.layer_pick_list = None;
         } else if app.picking_color.is_some() && input.consume_key(Modifiers::NONE, Key::Escape) {
+            // The screen color pick owns Escape even with Export open
             app.picking_color = None;
+        } else if export_is_top {
+            if escape_is_free {
+                crate::export_window::keys_in(app, input);
+            }
         } else if point_pick_armed && input.consume_key(Modifiers::NONE, Key::Escape) {
             cancel_point_pick = true;
         } else if !escape_is_free {
@@ -666,8 +683,6 @@ pub fn shortcuts(app: &mut TextureCraftApp, ctx: &egui::Context) {
             crate::id_color_pick::IdColorPick::end(app);
         } else if app.picking_symmetry_plane && input.consume_key(Modifiers::NONE, Key::Escape) {
             app.picking_symmetry_plane = false;
-        } else if app.ui.windows.export {
-            crate::export_window::keys_in(app, input);
         } else if app.ui.mode == Mode::Painting && input.consume_key(Modifiers::NONE, Key::Escape) {
             app.session.cancel_stroke();
             app.session.cancel_path();
@@ -675,6 +690,7 @@ pub fn shortcuts(app: &mut TextureCraftApp, ctx: &egui::Context) {
 
         commands
     });
+
     if cancel_point_pick {
         crate::generator_point_pick::set(ctx, None);
     }

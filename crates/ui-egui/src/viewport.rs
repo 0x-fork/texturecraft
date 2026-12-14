@@ -80,7 +80,10 @@ pub fn view_2d_id() -> egui::Id {
 /// are the same in either.
 fn view_widget(ui: &Ui, rect: Rect, id: egui::Id, sense: Sense) -> egui::Response {
     let response = ui.interact(rect, id, sense);
-    crate::framework::host_canvas(ui.ctx(), id);
+    if response.enabled() {
+        crate::framework::host_canvas(ui.ctx(), id);
+    }
+
     response
 }
 
@@ -187,7 +190,6 @@ pub fn central(app: &mut TextureCraftApp, ui: &mut Ui) {
 
     sync.finish(app, ui, aux_view);
     crate::shader_compile_notice::show(app, ui, full);
-    crate::properties_popup::show(app, ui.ctx());
     crate::layer_pick_list::show(app, ui.ctx());
 
     if mode == crate::state::Mode::Rendering {
@@ -1470,11 +1472,7 @@ const PATH_SCREEN_STEP: f32 = 3.0;
 
 /// Path tool keys: Enter applies the path, Backspace removes the selected (or last) point; Esc is a global shortcut
 fn path_keys(app: &mut TextureCraftApp, ui: &Ui) {
-    if app.ui.windows.editing_shortcuts() {
-        return;
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    if crate::updates_ui::blocks_input(app) {
+    if app.ui.windows.editing_shortcuts() || crate::docking::input_blocked(app, ui.ctx()) {
         return;
     }
 

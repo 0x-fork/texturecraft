@@ -280,7 +280,8 @@ pub(crate) fn show(app: &mut TextureCraftApp, ctx: &egui::Context) {
     let mut not_now = false;
     let mut request = None;
 
-    crate::windows::dialog(ctx, DIALOG_ID, tr("Recover Unsaved Work"), &mut open).default_width(DIALOG_WIDTH_POINTS).show(ctx, |ui| {
+    // Leave the offered copies available while the user works in another project
+    crate::windows::tool_dialog(ctx, DIALOG_ID, tr("Recover Unsaved Work"), &mut open).default_width(DIALOG_WIDTH_POINTS).show(ctx, |ui| {
         ui.label(tr("TextureCraft did not close normally. These autosave copies may hold work your saved projects lack."));
         ui.separator();
 

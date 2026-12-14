@@ -41,6 +41,7 @@ mod compare_properties;
 mod compare_settings;
 pub mod control;
 mod decal_drop;
+mod dialog_layer;
 mod display_settings;
 pub mod dock;
 pub mod docking;
@@ -81,6 +82,8 @@ mod gpu_port_gate;
 pub mod gpu_reset;
 mod gray_slider;
 mod grid_tile;
+mod held_dialog;
+mod held_dialogs;
 #[cfg(not(target_arch = "wasm32"))]
 mod high_poly_job;
 mod histogram_cache;
@@ -494,6 +497,8 @@ pub struct TextureCraftApp {
     pub file_dialogs: file_dialogs::FileDialogs,
     /// Project whose unsaved-changes dialog can still answer.
     prompt_project_id: u64,
+    /// A project whose accepted Quit will return as a close event on the next frame.
+    confirmed_quit_project: Option<u64>,
     /// A manual save running on the desktop archive writer.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) save_job: Option<manual_save::SaveJob>,
@@ -687,6 +692,7 @@ impl TextureCraftApp {
             #[cfg(not(target_arch = "wasm32"))]
             file_dialogs: file_dialogs::FileDialogs::new(cc.egui_ctx.clone()),
             prompt_project_id: project_id,
+            confirmed_quit_project: None,
             #[cfg(not(target_arch = "wasm32"))]
             save_job: None,
             #[cfg(not(target_arch = "wasm32"))]
@@ -1511,16 +1517,26 @@ impl eframe::App for TextureCraftApp {
         }
 
         self.poll_paint_release(ctx);
+
+        // Keep only drops the active dialog can accept before input can be queued for replay
+        if !raw_input.dropped_files.is_empty() {
+            let modal = held_dialogs::HeldDialogs::input_layer(ctx, &self.ui.windows);
+            raw_input.dropped_files.retain(|file| web_files::accepts_drop(modal, file.path()));
+        }
+
         self.paint_release.order_input(raw_input, ctx, self.session.project_id);
         self.before_input(ctx);
-        // Give the runtime AppKit's key equivalents before egui takes the frame's input.
+
+        // Give the runtime AppKit's key equivalents before egui takes the frame's input
         #[cfg(any(target_os = "macos", test))]
         if let Some(native) = &mut self.native_menu {
             native.poll(ctx);
         }
         pointer_lock::rewrite(ctx, raw_input);
+
         // Queue mouse commands against the moves actually delivered, after replay and pointer lock
-        self.bindings.route_buttons(ctx, raw_input, self.ui.windows.editing_shortcuts(), self.session.project_id);
+        let recording_allowed = held_dialogs::HeldDialogs::accepts_input(ctx, settings_window::SETTINGS_WINDOW_ID);
+        self.bindings.route_buttons(ctx, raw_input, recording_allowed && self.ui.windows.editing_shortcuts(), self.session.project_id);
     }
 
     /// The browser never tells eframe the page is closing, so save often there.
@@ -1607,8 +1623,12 @@ impl eframe::App for TextureCraftApp {
             self.run_file_dialog_answers();
         }
         web_files::poll(self);
-        let dropped = ctx.input(|input| input.raw.dropped_files.clone());
-        web_files::dropped_files(self, ctx, &dropped);
+
+        // A previously queued drop may reach logic after a dialog has opened
+        if ctx.input(|input| !input.raw.dropped_files.is_empty()) {
+            let dropped = ctx.input(|input| input.raw.dropped_files.clone());
+            web_files::dropped_files(self, ctx, &dropped);
+        }
 
         self.poll_bake(ctx);
         self.bake_map_thumbnails.retain_mesh(self.session.mesh_id);
@@ -1713,34 +1733,38 @@ impl eframe::App for TextureCraftApp {
             self.ui.mode = state::Mode::Painting;
         }
 
-        if !self.ui.hide_ui {
-            titlebar::show(self, ui);
-            banner(self, ui);
-            toolbar::status_bar(self, ui);
-            toolbar::tool_shelf(self, ui);
-            self.ui.sync_mode_dock();
-            if self.ui.mode != state::Mode::Baking && self.ui.toolbar_docks {
-                toolbar::rail(self, ui);
+        let background_enabled = held_dialogs::HeldDialogs::input_layer(&ctx, &self.ui.windows).is_none();
+        // Keep the dialog host interactive while background controls wait
+        ui.add_enabled_ui(background_enabled, |ui| {
+            if !self.ui.hide_ui {
+                titlebar::show(self, ui);
+                banner(self, ui);
+                toolbar::status_bar(self, ui);
+                toolbar::tool_shelf(self, ui);
+                self.ui.sync_mode_dock();
+                if self.ui.mode != state::Mode::Baking && self.ui.toolbar_docks {
+                    toolbar::rail(self, ui);
+                }
             }
-        }
 
-        let hide_ui = self.ui.hide_ui;
-        let tokens = theme::Tokens::get(&ctx);
+            let hide_ui = self.ui.hide_ui;
+            let tokens = theme::Tokens::get(&ctx);
 
-        // Layer and effect IDs can repeat in a replacement project
-        if self.rename_project_id != self.session.project_id {
-            self.ui.rename = None;
-            self.rename_project_id = self.session.project_id;
-        }
-
-        // The dock keeps the cards' gutter from the bars and rails around it
-        let panel_frame = if hide_ui { egui::Frame::NONE.fill(tokens.viewport) } else { egui::Frame::NONE.fill(tokens.chrome).inner_margin(theme::GUTTER) };
-        egui::CentralPanel::default().frame(panel_frame).show(ui, |ui| {
-            if hide_ui {
-                viewport::central(self, ui);
-            } else {
-                docking::show(self, ui);
+            // Layer and effect IDs can repeat in a replacement project
+            if self.rename_project_id != self.session.project_id {
+                self.ui.rename = None;
+                self.rename_project_id = self.session.project_id;
             }
+
+            // The dock keeps the cards' gutter from the bars and rails around it
+            let panel_frame = if hide_ui { egui::Frame::NONE.fill(tokens.viewport) } else { egui::Frame::NONE.fill(tokens.chrome).inner_margin(theme::GUTTER) };
+            egui::CentralPanel::default().frame(panel_frame).show(ui, |ui| {
+                if hide_ui {
+                    viewport::central(self, ui);
+                } else {
+                    docking::show(self, ui);
+                }
+            });
         });
         dock::finish_hidden_effect_rename(self);
 

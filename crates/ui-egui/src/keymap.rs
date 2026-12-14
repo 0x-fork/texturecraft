@@ -653,6 +653,7 @@ pub fn captured(mods: Modifiers, key: Key) -> bool {
 }
 
 const CAPTURE: &str = "keymap_capture";
+const SHORTCUTS_WINDOW_ID: &str = "keyboard_shortcuts";
 /// The binding Settings > Shortcuts waits a key combination for.
 const SETTINGS_CAPTURE: &str = "settings_keymap_capture";
 
@@ -739,7 +740,7 @@ fn action_cell(ui: &mut egui::Ui, label: &str) -> egui::Response {
 pub(crate) fn actions_page(ui: &mut egui::Ui, keymap: &mut Keymap, recorder: &Bindings, edited: &mut Bindings) {
     let ctx = ui.ctx().clone();
     let capture_id = Id::unique(SETTINGS_CAPTURE);
-    let mut capture = capture::Capture::read(&ctx, keymap, recorder, edited);
+    let mut capture = if ui.is_enabled() { capture::Capture::read(&ctx, keymap, recorder, edited) } else { ctx.data(|data| data.get_temp(capture_id)) };
     follow(edited, keymap, &ctx);
 
     let locked_pencil = |ui: &mut egui::Ui, action: &str, reason: &str| {
@@ -832,7 +833,8 @@ pub fn window(app: &mut TextureCraftApp, ctx: &egui::Context) {
     let capture_id = Id::unique(CAPTURE);
     let filter_id = Id::unique("keymap_filter");
     let mut capture: Option<usize> = ctx.data(|d| d.get_temp(capture_id));
-    if let Some(i) = capture
+    if crate::held_dialogs::HeldDialogs::accepts_input(ctx, SHORTCUTS_WINDOW_ID)
+        && let Some(i) = capture
         && let Some(sc) = pressed(ctx, &app.bindings)
     {
         if (sc.logical_key != Key::Escape || !sc.modifiers.is_none())
@@ -846,7 +848,7 @@ pub fn window(app: &mut TextureCraftApp, ctx: &egui::Context) {
     app.bindings.sync(&app.ui.keymap, craft_keymap::egui::platform(ctx));
     let mut filter: String = ctx.data(|d| d.get_temp(filter_id)).unwrap_or_default();
     let mut open = true;
-    crate::windows::window("keyboard_shortcuts", tr("Keyboard Shortcuts"), &mut open).default_width(480.0).show(ctx, |ui| {
+    crate::windows::window(ctx, SHORTCUTS_WINDOW_ID, tr("Keyboard Shortcuts"), &mut open).default_width(480.0).show(ctx, |ui| {
         ui.horizontal(|ui| {
             ui.label(RichText::new(ic::MAGNIFYING_GLASS).color(tk.text_dim));
             ui.add(egui::TextEdit::singleline(&mut filter).hint_text(tr("Search commands or keys")).desired_width(300.0));

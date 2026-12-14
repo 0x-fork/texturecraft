@@ -85,6 +85,11 @@ fn an_interrupted_runs_copies_are_offered_until_answered() {
 
     assert!(offers(&first, "kept"), "the recovery dialog stays while Escape dismisses the export question");
     assert!(first.state().ui.export.ask.is_none(), "Escape dismisses the export question first");
+
+    first.key_press(egui::Key::Escape);
+    first.run_steps(3);
+    assert!(!first.state().ui.windows.export && offers(&first, "kept"), "Escape closes Export before recovery");
+
     first.state_mut().session.tool.brush.symmetry.x = true;
     first.state_mut().picking_symmetry_plane = true;
     first.run_steps(2);

@@ -124,8 +124,9 @@ impl TextureCraftApp {
     /// their own.
     pub(crate) fn frame_input(&mut self, ctx: &egui::Context, output: FrameOutput, scale: f32) -> FrameInput {
         let editing = self.ui.windows.editing_shortcuts();
+        let input_blocked = crate::docking::input_blocked(self, ctx);
         for (viewport, toggle) in &output.chrome_toggles {
-            if !editing && *viewport == ViewportId::ROOT && *toggle == ChromeToggle::Panels {
+            if !editing && !input_blocked && *viewport == ViewportId::ROOT && *toggle == ChromeToggle::Panels {
                 self.ui.hide_ui = !self.ui.hide_ui;
             }
         }
@@ -141,17 +142,31 @@ impl TextureCraftApp {
             root = root.library_theme(theme);
         }
 
-        // Hide UI on another key leaves Tab to focus traversal and the shortcuts
-        root.tab_toggles_chrome = !editing && crate::keymap::shortcut_of(&self.ui.keymap, "ui.hideUi") == Some("Tab");
-        let app_modal = crate::docking::input_blocked(self, ctx).then_some(ViewportId::ROOT);
+        // Tab moves focus while a dialog holds the window
+        root.tab_toggles_chrome = !editing && !input_blocked && crate::keymap::shortcut_of(&self.ui.keymap, "ui.hideUi") == Some("Tab");
+        let app_modal = input_blocked.then_some(ViewportId::ROOT);
         FrameInput::new(root).commands(CommandInput::new().overrides(command_overrides())).host(Arc::clone(&self.framework_host)).app_modal(app_modal)
     }
 
-    /// The framework's part of `App::logic`, after TextureCraft's own: the root window's close path. Unsaved changes
-    /// hold the window open while the Unsaved Changes dialog asks ([`crate::windows::close_requested`]); otherwise
-    /// it closes.
+    /// Continue a Quit that the Unsaved Changes dialog accepted.
+    pub(crate) fn close_after_quit_prompt(&mut self, ctx: &egui::Context) {
+        self.confirmed_quit_project = Some(self.session.project_id);
+        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+    }
+
+    /// Hold a root close while a modal is open. Otherwise check for unsaved changes before quitting.
     pub fn close_path(&mut self, ctx: &egui::Context) {
-        embed::logic(ctx, || if crate::windows::close_requested(self) { CloseDecision::Hold } else { CloseDecision::Close });
+        let confirmed_quit = self.confirmed_quit_project.take() == Some(self.session.project_id);
+
+        embed::logic(ctx, || {
+            let top_modal = ctx.memory(|memory| memory.top_modal_layer());
+
+            // Eframe returns Close on the next frame while egui still remembers the dismissed prompt
+            let dismissed_quit_prompt = confirmed_quit
+                && self.ui.windows.unsaved.is_none()
+                && top_modal == Some(crate::held_dialogs::HeldDialogs::layer(crate::windows::UNSAVED_DIALOG_ID));
+            if (top_modal.is_some() && !dismissed_quit_prompt) || crate::windows::close_requested(self) { CloseDecision::Hold } else { CloseDecision::Close }
+        });
     }
 }
 
@@ -178,14 +193,13 @@ pub(crate) fn host_canvas(ctx: &egui::Context, id: egui::Id) {
     craft_ui::runtime::focus::host_canvas(ctx, id, KEYS);
 }
 
-/// The widget that has the keyboard, the 3D and 2D views left out: a focused view leaves the keyboard to
-/// TextureCraft's shortcuts, as with nothing focused.
+/// The control with the keyboard. Views and dialog frames leave their shortcuts to the app.
 pub(crate) fn focused_widget(ctx: &egui::Context) -> Option<egui::Id> {
     use crate::viewport::{view_2d_id, view_3d_id};
-    ctx.memory(|memory| memory.focused()).filter(|focused| ![view_3d_id(), view_2d_id()].contains(focused))
+    ctx.memory(crate::held_dialogs::HeldDialogs::focused_control).filter(|focused| ![view_3d_id(), view_2d_id()].contains(focused))
 }
 
-/// Whether a widget other than the 3D and 2D views has the keyboard.
+/// Whether a control has the keyboard.
 pub(crate) fn widget_has_keyboard(ctx: &egui::Context) -> bool {
     focused_widget(ctx).is_some()
 }
