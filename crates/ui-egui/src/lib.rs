@@ -1570,6 +1570,20 @@ impl eframe::App for TextureCraftApp {
             } else {
                 None
             };
+
+            if self.ui.prefs.gpu_compositing
+                && self.session.project_open
+                && let Some(render) = self.render_state.as_ref()
+            {
+                let device = self
+                    .session
+                    .orm_export_device
+                    .get_or_insert_with(|| Arc::new(texturecraft_render::gpu_orm_export::GpuOrmExport::new(render.device.clone(), render.queue.clone())));
+                device.set_memory_budget(texturecraft_render::gpu_memory::GpuMemoryBudget::from_megabytes(self.ui.prefs.gpu_memory_budget_mb).bytes());
+            } else {
+                self.session.orm_export_device = None;
+            }
+
             self.session.depth_device = if self.ui.prefs.gpu_compositing { self.gpu.as_ref().and_then(gpu::GpuLink::depth_device) } else { None };
             preview_device::set(if self.ui.prefs.gpu_compositing { self.gpu.as_ref().and_then(gpu::GpuLink::composite_device) } else { None });
 
