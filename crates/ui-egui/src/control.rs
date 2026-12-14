@@ -447,7 +447,7 @@ pub fn handle(app: &mut TextureCraftApp, ctx: &egui::Context, method: &str, para
                 .iter()
                 .filter(|item| item.label != "-")
                 .map(|item| json!({
-                    "menu": item.menu, "submenu": item.sub, "label": item.label, "id": item.id, "shortcut": crate::keymap::shortcut_of(&app.ui.keymap, item.id),
+                    "menu": item.menu, "submenu": item.sub, "label": item.label, "id": item.id, "shortcut": crate::keymap::shortcut_of_for(&app.ui.keymap, item.id, craft_keymap::egui::platform(ctx)),
                     "implemented": crate::menus::implemented(item.id), "enabled": crate::menus::enabled(app, item.id),
                     "checked": crate::menus::checked(app, item.id),
                 }))

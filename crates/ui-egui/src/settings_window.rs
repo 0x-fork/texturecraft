@@ -351,7 +351,7 @@ fn row<R>(ui: &mut Ui, label: &str, control: impl FnOnce(&mut Ui, egui::Id) -> R
 }
 
 /// A section caption with the space above it.
-fn section(ui: &mut Ui, title: &str) {
+pub(crate) fn section(ui: &mut Ui, title: &str) {
     ui.add_space(10.0);
     ui.label(caption(tr(title)));
     ui.add_space(2.0);
@@ -441,18 +441,19 @@ fn general(
         let selected = if prefs.language == SYSTEM_LANGUAGE {
             tr("Default (System Language)")
         } else {
-            LANGUAGES.iter().find(|l| l.code == prefs.language).map_or(tr("Default (System Language)"), |l| l.name)
+            LANGUAGES.iter().find(|language| language.code == prefs.language).map_or(tr("Default (System Language)"), |language| language.name)
         };
+
         egui::ComboBox::from_id_salt("settings_language")
             .width(CONTROL_WIDTH)
             .height(320.0)
             .selected_text(selected)
             .show_ui(ui, |ui| {
                 ui.selectable_value(&mut prefs.language, SYSTEM_LANGUAGE.to_owned(), tr("Default (System Language)"));
-                for (l, ok) in LANGUAGES.iter().zip(drawable).filter(|(l, _)| crate::i18n::available(l.code)) {
-                    let item = egui::Button::selectable(l.code == prefs.language, if *ok { l.name } else { l.english });
-                    if ui.add_enabled(*ok, item).on_disabled_hover_text(tr("No font on this system can show this language")).clicked() {
-                        prefs.language = l.code.to_owned();
+                for (language, &can_display) in LANGUAGES.iter().zip(drawable).filter(|(language, _)| crate::i18n::available(language.code)) {
+                    let item = egui::Button::selectable(language.code == prefs.language, if can_display { language.name } else { language.english });
+                    if ui.add_enabled(can_display, item).on_disabled_hover_text(tr("No font on this system can show this language")).clicked() {
+                        prefs.language = language.code.to_owned();
                     }
                 }
             })
@@ -550,6 +551,7 @@ fn general(
             ui.checkbox(inverse, tr("Inverse direction"));
         });
     }
+
     row(ui, tr("Zoom axis"), |ui, label| {
         egui::ComboBox::from_id_salt("settings_zoom_axis")
             .width(CONTROL_WIDTH)
@@ -561,7 +563,7 @@ fn general(
             })
             .response
             .labelled_by(label)
-            .on_hover_text(tr("The drag direction that zooms the 3D view and the navigation buttons' Zoom. Horizontal zooms in to the right."));
+            .on_hover_text(tr("Choose the drag axis for the 3D view and the Zoom buttons in both views."));
     });
 
     section(ui, n_("BAKING OPTIONS"));
@@ -621,13 +623,15 @@ fn general(
     row(ui, tr("Local cache budget (in MB)"), |ui, label| {
         ui.spacing_mut().item_spacing.x = 2.0;
 
-        // − halves the cap and goes back to Auto below 1 MB; + doubles it, starting from what the caches hold now
+        // Halving below 1 MiB restores Auto
         let smaller = ui.add(egui::Button::new("−").frame(false)).on_hover_text(tr("Smaller cache budget"));
         let name = format!("−, {}", tr("Smaller cache budget"));
         smaller.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &name));
         if smaller.clicked() {
             prefs.cache_budget_mib = prefs.cache_budget_mib.map(|mib| mib / 2).filter(|&mib| mib > 0);
         }
+
+        // Start from current cache usage when leaving Auto
         let larger = ui.add(egui::Button::new("+").frame(false)).on_hover_text(tr("Larger cache budget"));
         let name = format!("+, {}", tr("Larger cache budget"));
         larger.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &name));

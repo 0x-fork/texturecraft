@@ -29,12 +29,7 @@ mod material_priority;
 use closed_viewport_callback::ClosedViewportCallback;
 pub(crate) use material_priority::MaterialPriority;
 
-/// Hold this key with a brush tool to rotate, scale or move the stencil with the mouse
-pub const STENCIL_KEY: egui::Key = egui::Key::S;
-/// Hold this key with the Clone tool and click to set the source
-pub const CLONE_SOURCE_KEY: egui::Key = egui::Key::V;
-/// Hold this key with any tool and click the mesh to select the layer laying something down there
-pub const PICK_LAYER_KEY: egui::Key = egui::Key::R;
+use crate::keymap::{Hold, Mouse};
 
 pub const VIEW_3D: u64 = 1;
 pub const VIEW_2D: u64 = 2;
@@ -834,7 +829,7 @@ fn axis_gizmo(ui: &Ui, rect: Rect, app: &TextureCraftApp, uv_rotation: Option<f3
 /// Camera turn per point of a drag (radians)
 pub(crate) const ORBIT_RADIANS_PER_POINT: f32 = 0.008;
 
-/// Camera zoom per point of an Alt+right drag
+/// Camera zoom per point of a zoom drag
 pub(crate) const DRAG_ZOOM_PER_POINT: f32 = 0.01;
 
 /// Camera zoom per point of mouse wheel
@@ -904,45 +899,66 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
     app.viewport_rect = rect;
     let size = rect.size();
     app.session.viewport = Vec2::new(size.x.max(MIN_CAMERA_VIEWPORT), size.y.max(MIN_CAMERA_VIEWPORT));
-    let (alt, shift, snap) = ui.input(|input| (input.modifiers.alt, input.modifiers.shift, input.modifiers.shift && input.modifiers.command));
+    let modifiers = ui.input(|input| input.modifiers);
+    let mac = craft_keymap::egui::platform(ui.ctx()).is_mac();
+    let active = |gesture| app.bindings.mouse(gesture, modifiers);
+    let snap_orbit = active(Mouse::SnapRotate);
+    let rotating = active(Mouse::Rotate) || snap_orbit;
+    let pan = app.bindings.pan_button(modifiers);
+    let pan_left = pan == Some(PointerButton::Primary);
+    let pan_middle = !mac && (pan == Some(PointerButton::Middle) || modifiers.is_none());
+    let zoom = active(Mouse::Zoom);
+    let environment = active(Mouse::Environment);
+    let texture_set = active(Mouse::TextureSet);
+    let focus = active(Mouse::Focus);
+    let snap = active(Mouse::SnapLine);
+    let line = active(Mouse::Line) || snap;
+    let shift = modifiers.shift;
+
+    // A held shortcut owns the click even if its modifier also starts a camera drag
+    let pick_held = layer_pick_key(app, ui);
+    let clone_held = !pick_held && clone_source_key(app, ui);
+    let stencil_held = !pick_held
+        && !clone_held
+        && app.ui.mode == crate::state::Mode::Painting
+        && !app.ui.windows.editing_shortcuts()
+        && (app.bindings.stencil_action(modifiers.shift).is_some() || ui.input(|input| app.bindings.holding(Hold::Stencil, input)))
+        && !crate::framework::widget_has_keyboard(ui.ctx());
+    let reserved = pick_held || clone_held || stencil_held;
+    let navigating_left = !reserved && (rotating || pan_left);
     let local = |pointer: egui::Pos2| Vec2::new(pointer.x - rect.left(), pointer.y - rect.top());
-    let adjusting = brush_drag(app, ui, &response);
-    let ctrl = ui.input(|input| input.modifiers.ctrl);
+    let adjusting = !reserved && brush_drag(app, ui, &response);
 
     // The move pad owns both pointer and wheel until release
     let holding = crate::move_on_model::holding(app, ui.ctx());
-    let navigating = !adjusting && !holding && (alt || ui.input(|input| input.pointer.middle_down() || input.pointer.secondary_down()));
+    let navigating = !adjusting && !holding && (navigating_left || ui.input(|input| input.pointer.middle_down() || input.pointer.secondary_down()));
 
-    // Navigation; S + drag moves the stencil instead, below
     let delta = ui.input(|input| input.pointer.delta());
-    let s_held =
-        app.ui.mode == crate::state::Mode::Painting && ui.input(|input| input.key_down(STENCIL_KEY)) && !crate::framework::widget_has_keyboard(ui.ctx());
 
-    // Only an equipped brush tool that can act moves the stencil: it isn't drawn otherwise
+    // An inactive brush has no visible stencil to move
     let stencil_moves = tool_acts(app) && stencil_applies(app);
-    let stencil_drag = s_held && stencil_moves && app.session.tool.stencil.is_some();
-    if stencil_drag || adjusting || holding {
-        // The stencil, the brush or the held Move on model button changes instead of the camera
-    } else if response.dragged_by(PointerButton::Middle) {
+    if reserved || adjusting || holding {
+        // Picking, brush adjustment, stencil drags and the move pad take priority over the camera
+    } else if mac && zoom && response.dragged_by(PointerButton::Middle) {
+        app.camera_glide = None;
+        app.session.camera.zoom(app.ui.prefs.drag_zoom_in(delta) * DRAG_ZOOM_PER_POINT);
+    } else if pan_middle && response.dragged_by(PointerButton::Middle) || pan_left && response.dragged_by(PointerButton::Primary) {
+        // Both pan bindings use the same view-relative scale
         app.camera_glide = None;
         app.session.camera.pan(delta.x / size.y, delta.y / size.y);
-    } else if alt && ctrl && response.dragged_by(PointerButton::Primary) {
-        // Ctrl+Alt+left is "Camera translate (alt.)": it pans like the middle button
-        app.camera_glide = None;
-        app.session.camera.pan(delta.x / size.y, delta.y / size.y);
-    } else if alt && response.dragged_by(PointerButton::Primary) {
+    } else if rotating && response.dragged_by(PointerButton::Primary) {
         // Navigating takes over from a glide in progress, which would put the camera back
         app.camera_glide = None;
-        if shift {
+        if snap_orbit {
             snapped_orbit(app, delta);
         } else {
             orbit(app, delta);
         }
     } else if response.dragged_by(PointerButton::Secondary) {
         app.camera_glide = None;
-        if alt {
+        if zoom && !mac {
             app.session.camera.zoom(app.ui.prefs.drag_zoom_in(delta) * DRAG_ZOOM_PER_POINT);
-        } else if shift {
+        } else if environment {
             turn_environment(&mut app.session, delta.x * LIGHT_DEGREES_PER_POINT);
         } else {
             orbit(app, delta);
@@ -950,7 +966,7 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
     }
 
     // The next snapping drag starts again from where the camera is
-    if !(alt && shift && response.dragged_by(PointerButton::Primary)) {
+    if !(snap_orbit && response.dragged_by(PointerButton::Primary)) {
         app.orbit_snap = None;
     }
 
@@ -975,7 +991,7 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
         }
     }
 
-    // Touch: two fingers orbit and pinch zooms, three pan; a second finger cancels the first one's stroke
+    // A second finger cancels painting before touch navigation starts
     let touch = ui.input(|input| input.multi_touch()).filter(|_| !holding && (response.contains_pointer() || response.dragged()));
     if let Some(gesture) = touch.filter(|_| camera_input) {
         if app.session.stroke_active() {
@@ -994,18 +1010,19 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
         }
     }
 
+    let stencil_action = app.bindings.stencil_action(modifiers.shift).filter(|_| stencil_held && response.dragged());
     let raw_id = ui.scope_id().with("stencil_snap_raw");
-    if !(s_held && shift && response.dragged_by(PointerButton::Primary)) {
+    if stencil_action != Some(Mouse::StencilSnap) {
         ui.data_mut(|data| data.remove::<f32>(raw_id));
     }
 
-    // With S held, left rotates, Shift snaps, right scales and middle moves the stencil
-    if s_held
+    // The stencil owns the gesture for as long as its configured key is held
+    if stencil_held
         && stencil_moves
         && let Some(stencil) = app.session.tool.stencil.as_mut()
     {
-        if response.dragged_by(PointerButton::Primary) {
-            if shift {
+        if matches!(stencil_action, Some(Mouse::StencilRotate | Mouse::StencilSnap)) {
+            if stencil_action == Some(Mouse::StencilSnap) {
                 // The unsnapped angle is kept so slow drags still reach the next step
                 let raw: f32 = ui.data(|data| data.get_temp(raw_id)).unwrap_or(stencil.rotation) + delta.x * STENCIL_DEGREES_PER_POINT;
                 ui.data_mut(|data| data.insert_temp(raw_id, raw));
@@ -1013,18 +1030,17 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
             } else {
                 stencil.rotation = (stencil.rotation + delta.x * STENCIL_DEGREES_PER_POINT).rem_euclid(360.0);
             }
-        } else if response.dragged_by(PointerButton::Secondary) {
+        } else if stencil_action == Some(Mouse::StencilScale) {
             stencil.scale = (stencil.scale * (1.0 + delta.x * STENCIL_SCALE_PER_POINT)).clamp(MIN_STENCIL_SCALE, MAX_STENCIL_SCALE);
-        } else if response.dragged_by(PointerButton::Middle) {
+        } else if stencil_action == Some(Mouse::StencilMove) {
             stencil.center[0] += delta.x / size.x * 2.0;
             stencil.center[1] -= delta.y / size.y * 2.0;
         }
     }
 
-    // Clone source: V + click
-    let v_held = clone_source_key(app, ui);
-    if v_held
-        && !alt
+    // Hold the source key and click to set the clone source
+    if clone_held
+        && !navigating_left
         && (response.clicked_by(PointerButton::Primary) || response.drag_started_by(PointerButton::Primary))
         && let Some(pointer) = response.interact_pointer_pos()
     {
@@ -1033,9 +1049,8 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
     }
 
     // Layer picking takes precedence over the active painting tool
-    let r_held = layer_pick_key(app, ui);
-    if r_held
-        && !alt
+    if pick_held
+        && !navigating_left
         && app.layer_pick_list.is_none()
         && response.clicked_by(PointerButton::Primary)
         && let Some(pointer) = response.interact_pointer_pos()
@@ -1044,13 +1059,13 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
     }
 
     // The layer list consumes clicks before any armed picker
-    let layer_pick_takes_click = r_held || crate::layer_pick_list::blocks_view_input(app);
+    let layer_pick_takes_click = pick_held || crate::layer_pick_list::blocks_view_input(app);
 
-    // A 3D generator's armed point pick: a click sets the point there instead of painting
+    // An armed generator takes the next click on the model
     let point_pick = crate::generator_point_pick::armed_on(ui.ctx(), &app.session);
     if let Some(pick) = point_pick {
         ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
-        if !alt
+        if !navigating_left
             && !layer_pick_takes_click
             && response.clicked_by(PointerButton::Primary)
             && let Some(pointer) = response.interact_pointer_pos()
@@ -1065,12 +1080,29 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
         }
     }
 
-    // Depth of field focus pick: a click focuses there instead of painting
+    if camera_input
+        && !reserved
+        && !adjusting
+        && let Some(pointer) = response.interact_pointer_pos()
+    {
+        let (at, viewport) = (local(pointer), app.session.viewport);
+        if texture_set
+            && response.clicked_by(PointerButton::Secondary)
+            && let Some(hit) = app.session.pick(at, viewport)
+            && let Some(set) = app.session.texture_set_of_material(hit.material)
+        {
+            app.run("textureSet.select", json!({"ts": set}));
+        } else if focus && response.clicked_by(PointerButton::Middle) {
+            app.run("viewport.focusAt", json!({"x": at.x, "y": at.y, "viewport": [viewport.x, viewport.y]}));
+        }
+    }
+
+    // Picking the focus distance takes priority over painting
     let picking_focus_distance = focus_picking(ui.ctx());
     let focus_pick = picking_focus_distance || point_pick.is_some();
     if picking_focus_distance {
         ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
-        if !alt
+        if !navigating_left
             && !layer_pick_takes_click
             && response.clicked_by(PointerButton::Primary)
             && let Some(pointer) = response.interact_pointer_pos()
@@ -1084,16 +1116,16 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
     // A dismissing click cannot paint or place a decal through the rail popup
     let rail_popup = crate::rail_popup::blocks_paint_input(app, ui.ctx());
 
-    crate::properties_popup::open_on_right_click(app, ui, &response, rect, s_held || v_held || r_held);
+    crate::properties_popup::open_on_right_click(app, ui, &response, rect, stencil_held || clone_held || pick_held);
 
-    // A press that closes an open colour picker only closes it: it neither paints nor moves a projection
+    // Dismissing the colour picker must leave paint and projections untouched
     let picker = crate::color_picker::blocks_view_press(ui.ctx());
     let popup = app.properties_popup.is_some() || crate::layer_pick_list::blocks_view_input(app) || rail_popup || picker;
 
     // A pending ID color pick or eyedropper takes the next click instead of the brush
     let picking = app.picking_id_color.is_some() || app.picking_color.is_some();
     if picking {
-        // The eyedropper's own pointer is drawn over the whole window (screen_pick)
+        // The eyedropper already draws its pointer across the whole window
         if app.picking_color.is_none() {
             crate::id_color_pick::IdColorPick::draw_cursor(ui, rect);
         }
@@ -1106,7 +1138,7 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
         {
             crate::screen_pick::SwatchColor::over_model(ui.ctx(), *color);
         }
-        if !alt
+        if !navigating_left
             && !layer_pick_takes_click
             && response.clicked_by(PointerButton::Primary)
             && let Some(position) = response.interact_pointer_pos()
@@ -1121,11 +1153,11 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
 
     // Only a press on a projection handle moves the selected fill
     let gizmo_free = !adjusting
-        && !alt
+        && !navigating_left
         && !holding
-        && !s_held
-        && !v_held
-        && !r_held
+        && !stencil_held
+        && !clone_held
+        && !pick_held
         && !focus_pick
         && !popup
         && !picking
@@ -1140,26 +1172,28 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
         ShownGizmo::let_go(ui.ctx());
     }
 
-    // A drag moved the projection: its handles and outline show where it is now
+    // Recompute handles after a projection drag
     let gizmo = if frame_drag { ShownGizmo::of(app, rect) } else { gizmo };
 
     let projection_drag = frame_drag || holding;
     let plane_pick = !popup
-        && !s_held
-        && !v_held
-        && !r_held
+        && !navigating_left
+        && !adjusting
+        && !stencil_held
+        && !clone_held
+        && !pick_held
         && !focus_pick
         && !picking
         && touch.is_none()
         && !DecalDrop::blocks_input(ui.ctx())
         && !projection_drag
         && crate::symmetry::plane_pick_input(app, ui, &response, rect);
-    let symmetry_drag = !alt
+    let symmetry_drag = !navigating_left
         && !plane_pick
         && !adjusting
-        && !s_held
-        && !v_held
-        && !r_held
+        && !stencil_held
+        && !clone_held
+        && !pick_held
         && !focus_pick
         && !popup
         && !picking
@@ -1175,11 +1209,11 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
 
     let painting = tool_acts(app)
         && !popup
-        && !alt
+        && !navigating_left
         && !adjusting
-        && !s_held
-        && !v_held
-        && !r_held
+        && !stencil_held
+        && !clone_held
+        && !pick_held
         && !focus_pick
         && !picking
         && touch.is_none()
@@ -1206,12 +1240,14 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
     } else if painting {
         let pressure = pen_pressure(ui);
         if response.drag_started_by(PointerButton::Primary) || response.clicked_by(PointerButton::Primary) {
-            // Shift+click paints a straight line from where the last stroke ended on the model; Ctrl+Shift snaps its angle
-            let line_from = if shift { line_anchor_screen(app, rect) } else { None };
+            // Straight lines and resumed strokes share the last endpoint on the model
+            let resume = ui.input(|input| !app.ui.windows.editing_shortcuts() && app.bindings.holding(Hold::Resume, input));
+            let ignore_stencil = ui.input(|input| !app.ui.windows.editing_shortcuts() && app.bindings.holding(Hold::IgnoreStencil, input));
+            let line_from = if line || resume { line_anchor_screen(app, rect) } else { None };
             if let Some(pointer) = response.interact_pointer_pos() {
                 let pointer = snapped_end(line_from.filter(|_| snap).map(|from| pos2(rect.left() + from.x, rect.top() + from.y)), pointer);
                 let start = line_from.unwrap_or(local(pointer));
-                match app.session.begin_stroke(start, app.session.viewport, pressure) {
+                match app.session.begin_brush_stroke(start, app.session.viewport, pressure, ignore_stencil) {
                     Ok(_) => {
                         crate::inactive_set_hint::hint_on_stroke_start(app, start);
                         if line_from.is_some() {
@@ -1261,7 +1297,7 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
     polygon_fill_box_overlay(ui, rect, fill_box);
 
     // Announce the contributing layer while the pick key is held
-    if r_held
+    if pick_held
         && app.layer_pick_list.is_none()
         && let Some(hover) = response.hover_pos()
         && let Some(label) = crate::layer_pick_list::hover_label(app, ui, local(hover))
@@ -1272,11 +1308,11 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
     // Route shelf drops by asset type to a layer, decal, or brush
     crate::shelf::drop_target(app, ui, &response, crate::shelf::DropZone::View3d);
 
-    // Brush cursor; while a Ctrl+drag changes the brush it stays where the drag began
+    // Brush adjustments keep the cursor at the drag origin
     let mut symmetry_cursor = None;
     if tool_acts(app)
         && !navigating
-        && !r_held
+        && !pick_held
         && response.hovered()
         && brush_tool(app.session.tool.tool)
         && (app.session.tool.tool != Tool::Path || adjusting)
@@ -1303,8 +1339,8 @@ fn view_3d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
             clone_marker(app, ui, rect, source);
         }
 
-        // Shift: preview the straight line Shift+click paints from the last stroke (snapped with Ctrl)
-        if shift
+        // Preview the same angle snap the stroke will use
+        if line
             && !path_tool
             && let Some(from) = line_anchor_screen(app, rect)
         {
@@ -1434,6 +1470,9 @@ const PATH_SCREEN_STEP: f32 = 3.0;
 
 /// Path tool keys: Enter applies the path, Backspace removes the selected (or last) point; Esc is a global shortcut
 fn path_keys(app: &mut TextureCraftApp, ui: &Ui) {
+    if app.ui.windows.editing_shortcuts() {
+        return;
+    }
     #[cfg(not(target_arch = "wasm32"))]
     if crate::updates_ui::blocks_input(app) {
         return;
@@ -1922,17 +1961,19 @@ fn uv_fill_box_corners(view: crate::uv_view_map::UvViewMap, [origin, opposite]: 
     [view.to_screen(low.x, low.y), view.to_screen(high.x, low.y), view.to_screen(high.x, high.y), view.to_screen(low.x, high.y)]
 }
 
-/// V held with the Clone tool in painting mode: clicks set the clone source
+/// The source key held with the Clone tool in painting mode: clicks set the clone source
 fn clone_source_key(app: &TextureCraftApp, ui: &Ui) -> bool {
     tool_acts(app)
         && app.session.tool.tool == Tool::Clone
-        && ui.input(|input| input.key_down(CLONE_SOURCE_KEY))
+        && ui.input(|input| !app.ui.windows.editing_shortcuts() && app.bindings.holding(Hold::CloneSource, input))
         && !crate::framework::widget_has_keyboard(ui.ctx())
 }
 
-/// R held over a view in painting mode, outside a text field: clicks select the layer under the cursor
+/// The user-assigned layer key held over a view in painting mode, outside a text field: clicks select the layer under the cursor
 fn layer_pick_key(app: &TextureCraftApp, ui: &Ui) -> bool {
-    app.ui.mode == crate::state::Mode::Painting && ui.input(|input| input.key_down(PICK_LAYER_KEY)) && !ui.ctx().egui_wants_keyboard_input()
+    app.ui.mode == crate::state::Mode::Painting
+        && ui.input(|input| !app.ui.windows.editing_shortcuts() && app.bindings.holding(Hold::PickLayer, input))
+        && !ui.ctx().egui_wants_keyboard_input()
 }
 
 /// The pointing hand and a label beside it naming the layer under it while the layer pick key is held, announced as it changes
@@ -2123,11 +2164,24 @@ const HANDLE_PRESS_ID: &str = "projection_handle_press";
 
 /// Ctrl (Cmd on macOS) + drag changes the brush instead of painting: true while it applies (see `adjust_brush`)
 fn brush_drag(app: &mut TextureCraftApp, ui: &Ui, response: &egui::Response) -> bool {
-    // Ctrl+Shift+left is not a brush change: it is left to the snapped straight line
+    // Resolve the button before reading input. Response::dragged_by also reads the context
+    let right_drag = response.dragged_by(PointerButton::Secondary);
     let held = tool_acts(app)
         && brush_tool(app.session.tool.tool)
         && !app.session.stroke_active()
-        && ui.input(|input| input.modifiers.command && !input.modifiers.alt && (!input.modifiers.shift || input.pointer.secondary_down()));
+        && ui.input(|input| {
+            let mods = input.modifiers;
+            if input.pointer.secondary_down() || right_drag {
+                app.bindings.mouse(Mouse::Size, mods)
+                    || (mods.shift
+                        && app.bindings.mouse(Mouse::Size, egui::Modifiers { shift: false, ..mods })
+                        && !app.bindings.mouse(Mouse::Environment, mods)
+                        && !app.bindings.mouse(Mouse::TextureSet, mods)
+                        && !app.bindings.mouse(Mouse::Zoom, mods))
+            } else {
+                !input.pointer.middle_down() && !input.pointer.button_released(PointerButton::Middle) && app.bindings.mouse(Mouse::Flow, mods)
+            }
+        });
     if held && let Some(right) = brush_drag_button(response) {
         let (delta, fine) = ui.input(|input| (input.pointer.delta(), input.modifiers.shift));
         adjust_brush(&mut app.session.tool.brush, right, if fine { delta * CTRL_DRAG_FINE_FACTOR } else { delta });
@@ -2262,8 +2316,8 @@ pub(crate) fn brush_cursor(app: &TextureCraftApp, ui: &Ui, rect: Rect, position:
 
 /// This frame's pen pressure (0..1), or 1 without a pen. Pressure arrives as touch force (in the
 /// browser, for pens that send touch events) or, on the desktop, as the pen force craft-tablet's
-/// adapter reads (X11, Wayland, macOS and, through its Windows Ink hook, Windows, where the adapter
-/// removes the pen's own touch events); other pens come through as a mouse.
+/// adapter reads (X11, Wayland, macOS and Windows Ink). Windows Ink touch events are filtered
+/// after the window runtime tracks the contact. Other pens come through as a mouse.
 /// shortcut: the windowing layer reports no pen tilt, so tilt can't drive the brush angle yet.
 pub fn pen_pressure(ui: &Ui) -> f32 {
     let pressure_id = egui::Id::unique("pen_pressure");
@@ -2312,20 +2366,23 @@ pub fn pen_pressure(ui: &Ui) -> f32 {
             ui.data_mut(|data| *data.get_temp_mut_or(pressure_id, pressure) = pressure);
             pressure
         }
+
         // A pen lifts with no pressure, so keep its contact pressure for a tap
         Some((egui::TouchPhase::End, None)) => ui.data(|data| data.get_temp(pressure_id)).unwrap_or(1.0),
+
         // A touch without pressure must not inherit an earlier pen's pressure
         Some((egui::TouchPhase::Start | egui::TouchPhase::Cancel, None)) => {
             ui.data_mut(|data| data.remove_temp::<f32>(pressure_id));
             1.0
         }
         _ => {
-            // The desktop pen craft-tablet reads (X11, Wayland, macOS) comes as the frame's pen force, not a touch
+            // The desktop tablet adapter supplies the frame's pen force
             #[cfg(not(target_arch = "wasm32"))]
             if let Some(pressure) = craft_tablet::egui::pen_force(ui.ctx()) {
                 ui.data_mut(|data| *data.get_temp_mut_or(pressure_id, pressure) = pressure);
                 return pressure;
             }
+
             let (primary_pressed, primary_active) =
                 ui.input(|input| (input.pointer.primary_pressed(), input.pointer.primary_down() || input.pointer.primary_released()));
 
@@ -2371,22 +2428,35 @@ fn view_2d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
     let tokens = Tokens::get(ui.ctx());
     let response = view_widget(ui, rect, view_2d_id(), Sense::click_and_drag());
     let size = rect.size();
-    let (alt, shift, snap) = ui.input(|input| (input.modifiers.alt, input.modifiers.shift, input.modifiers.shift && input.modifiers.command));
-    let ctrl = ui.input(|input| input.modifiers.ctrl);
-    let adjusting = brush_drag(app, ui, &response);
+    let modifiers = ui.input(|input| input.modifiers);
+    let mac = craft_keymap::egui::platform(ui.ctx()).is_mac();
+    let active = |gesture| app.bindings.mouse(gesture, modifiers);
+    let pan = app.bindings.pan_button(modifiers);
+    let pan_left = pan == Some(PointerButton::Primary);
+    let pan_middle = !mac && (pan == Some(PointerButton::Middle) || modifiers.is_none());
+    let snap_orbit = active(Mouse::SnapRotate);
+    let rotating = active(Mouse::Rotate) || snap_orbit;
+    let clone_held = clone_source_key(app, ui);
+    let navigating_left = !clone_held && (pan_left || rotating);
+    let zoom = active(Mouse::Zoom);
+    let snap = active(Mouse::SnapLine);
+    let line = active(Mouse::Line) || snap;
+    let shift = modifiers.shift;
+    let adjusting = !clone_held && brush_drag(app, ui, &response);
     frame_uv_view_on_request(app, size);
 
-    // Middle drag and Ctrl+Alt+left pan without changing the brush
+    // Middle drag and Ctrl+Alt+left or Command+Option+left pan without changing the brush
     let delta = ui.input(|input| input.pointer.delta());
-    let ctrl_alt_pan = alt && ctrl && response.dragged_by(PointerButton::Primary);
-    if response.dragged_by(PointerButton::Middle) || ctrl_alt_pan {
+    let middle = response.dragged_by(PointerButton::Middle);
+    let primary_pan = navigating_left && pan_left && response.dragged_by(PointerButton::Primary);
+    if (pan_middle && middle) || primary_pan {
         app.ui.uv_pan[0] += delta.x / size.x * 2.0;
         app.ui.uv_pan[1] -= delta.y / size.y * 2.0;
     }
-    let turning = alt && !ctrl && response.dragged_by(PointerButton::Primary);
+    let turning = navigating_left && rotating && response.dragged_by(PointerButton::Primary);
     if turning {
         let radians = -delta.x * UV_RADIANS_PER_POINT * app.ui.prefs.orbit_scale();
-        if shift {
+        if snap_orbit {
             // The drag's own turn follows the pointer; the view takes the nearest step
             let reached = app.uv_rotation_snap.get_or_insert(app.ui.uv_rotation);
             *reached += radians;
@@ -2400,10 +2470,10 @@ fn view_2d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
     }
 
     // The next snapping drag starts again from where the view is
-    if !(turning && shift) {
+    if !(turning && snap_orbit) {
         app.uv_rotation_snap = None;
     }
-    if alt && response.dragged_by(PointerButton::Secondary) {
+    if zoom && ((mac && middle) || (!mac && response.dragged_by(PointerButton::Secondary))) {
         let change = (delta.x * UV_DRAG_ZOOM_PER_POINT_RIGHT + delta.y * UV_DRAG_ZOOM_PER_POINT_DOWN) * app.ui.prefs.drag_zoom_scale();
         let old_zoom = app.ui.uv_zoom;
         let new_zoom = (old_zoom * change.exp()).clamp(UV_VIEW_MIN_ZOOM, UV_VIEW_MAX_ZOOM);
@@ -2454,9 +2524,8 @@ fn view_2d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
     let show = |_: &TextureCraftApp, point: Vec3| Some(to_screen(point.x, point.y));
     let path_tool = app.session.tool.tool == Tool::Path;
 
-    // Clone source: V + click
-    let v_held = clone_source_key(app, ui);
-    if v_held
+    // Hold the source key and click to set the clone source
+    if clone_held
         && (response.clicked_by(PointerButton::Primary) || response.drag_started_by(PointerButton::Primary))
         && let Some(pointer) = response.interact_pointer_pos()
     {
@@ -2464,18 +2533,18 @@ fn view_2d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
         app.run("tool.cloneSource", json!({"uv": [uv.x, uv.y]}));
     }
 
-    let bake_paint_on = app.ui.mode == crate::state::Mode::Baking && app.ui.bake_paint_brush.on && !alt;
+    let bake_paint_on = app.ui.mode == crate::state::Mode::Baking && app.ui.bake_paint_brush.on && !navigating_left;
     if bake_paint_on {
         bake_paint_input(app, ui, &response, &to_uv);
     }
 
-    crate::properties_popup::open_on_right_click(app, ui, &response, rect, v_held);
+    crate::properties_popup::open_on_right_click(app, ui, &response, rect, clone_held);
 
     // A pending ID color pick takes the next click instead of the brush
     let picking_id_color = app.picking_id_color.is_some();
     if picking_id_color {
         crate::id_color_pick::IdColorPick::draw_cursor(ui, rect);
-        if !alt
+        if !navigating_left
             && response.clicked_by(PointerButton::Primary)
             && let Some(position) = response.interact_pointer_pos()
         {
@@ -2492,9 +2561,9 @@ fn view_2d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
         && !crate::layer_pick_list::blocks_view_input(app)
         && !crate::rail_popup::blocks_paint_input(app, ui.ctx())
         && !crate::color_picker::blocks_view_press(ui.ctx())
-        && !alt
+        && !navigating_left
         && !adjusting
-        && !v_held
+        && !clone_held
         && !picking_id_color
         && !app.picking_symmetry_plane
         && app.picking_color.is_none()
@@ -2511,7 +2580,7 @@ fn view_2d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
             |session, corner, opposite| session.drag_polygon_fill_box_uv(to_uv(corner), to_uv(opposite)),
         );
     } else if painting {
-        paint_2d_input(app, ui, &response, (shift, snap), &to_uv, &to_screen);
+        paint_2d_input(app, ui, &response, (line, snap), &to_uv, &to_screen);
     }
     if response.double_clicked() && !(painting && path_tool) {
         app.ui.uv_zoom = 1.0;
@@ -2583,7 +2652,7 @@ fn view_2d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
 
     // Shift: preview the straight line Shift+click paints from the last stroke (snapped with Ctrl)
     if painting
-        && shift
+        && line
         && !path_tool
         && brush_tool(app.session.tool.tool)
         && let Some(from) = app.last_paint_uv.and_then(|point| point.uv_for(&app.session))
@@ -2602,7 +2671,7 @@ fn view_2d(app: &mut TextureCraftApp, ui: &mut Ui, rect: Rect, sync: &mut Pendin
     }
 
     // Match the 3D view's stamp size and hardness
-    let show_brush_cursor = tool_acts(app) && !alt && !v_held && app.picking_color.is_none();
+    let show_brush_cursor = tool_acts(app) && !navigating_left && !clone_held && app.picking_color.is_none();
     let pointer_in_view = ui.input(|i| i.pointer.latest_pos()).is_some_and(|p| rect.contains(p));
     if show_brush_cursor
         && !path_tool
@@ -2697,7 +2766,8 @@ fn paint_2d_input(
     let stroke_end = ui.scope_id().with("paint_2d_stroke_end");
 
     if response.drag_started_by(PointerButton::Primary) || response.clicked_by(PointerButton::Primary) {
-        let line_start = app.last_paint_uv.filter(|_| shift).and_then(|point| point.uv_for(&app.session));
+        let resume = ui.input(|input| !app.ui.windows.editing_shortcuts() && app.bindings.holding(Hold::Resume, input));
+        let line_start = app.last_paint_uv.filter(|_| shift || resume).and_then(|point| point.uv_for(&app.session));
         if let Some(pointer) = response.interact_pointer_pos() {
             let from = line_start.filter(|_| snap).map(|start| to_screen(start.x, start.y));
             let uv = to_uv(snapped_end(from, pointer));
