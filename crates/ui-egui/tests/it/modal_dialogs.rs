@@ -270,6 +270,37 @@ fn an_accessibility_action_cannot_add_a_layer_behind_a_dialog() {
 }
 
 #[test]
+fn about_opening_pass_blocks_a_background_accessibility_click() {
+    let mut h = harness();
+    let before = h.state().session.doc.project.layers.len();
+    let add = h.get_by_label("Add paint layer").accesskit_node().locate();
+
+    let ctx = h.ctx.clone();
+    texturecraft_ui_egui::menus::invoke(h.state_mut(), &ctx, "ui.about");
+    accessibility_click(&mut h, add);
+
+    assert_eq!(h.state().session.doc.project.layers.len(), before, "About holds input from its opening pass");
+    assert!(h.get_by_label("Add paint layer").accesskit_node().is_disabled());
+}
+
+#[test]
+fn about_opening_pass_blocks_a_background_shortcut() {
+    let mut h = harness();
+    rename(&mut h);
+    let renamed = project_name(&h);
+
+    let ctx = h.ctx.clone();
+    texturecraft_ui_egui::menus::invoke(h.state_mut(), &ctx, "ui.about");
+    h.input_mut().events.extend([
+        egui::Event::ModifiersChanged(Modifiers::COMMAND),
+        egui::Event::Key { key: Key::Z, physical_key: Some(Key::Z), pressed: true, repeat: false, modifiers: Modifiers::COMMAND },
+    ]);
+    h.step();
+
+    assert_eq!(project_name(&h), renamed, "Undo waits from About's opening pass");
+}
+
+#[test]
 fn a_foreground_modal_also_holds_the_background_controls() {
     let mut h = harness();
     h.set_size(egui::vec2(1600.0, 2400.0));
@@ -362,7 +393,7 @@ fn a_file_drop_cannot_replace_a_project_while_configuration_holds_its_draft() {
 
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
-fn a_floating_panels_forwarded_shortcut_waits_behind_a_dialog() {
+fn about_opening_pass_blocks_a_forwarded_shortcut() {
     let mut h = harness();
     let before = rename(&mut h);
     let renamed = project_name(&h);
@@ -372,7 +403,11 @@ fn a_floating_panels_forwarded_shortcut_waits_behind_a_dialog() {
         texturecraft_ui_egui::menus::forwarded_shortcuts(h.state_mut(), &ctx, vec![event], Modifiers::COMMAND);
     };
 
-    h.state_mut().ui.windows.about = true;
+    let ctx = h.ctx.clone();
+    texturecraft_ui_egui::menus::invoke(h.state_mut(), &ctx, "ui.about");
+    undo(&mut h);
+    assert_eq!(project_name(&h), renamed, "forwarded Undo waits from About's opening pass");
+
     h.run_steps(3);
     undo(&mut h);
     assert_eq!(project_name(&h), renamed, "forwarded Undo waits behind the dialog");

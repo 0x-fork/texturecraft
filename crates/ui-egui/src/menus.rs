@@ -535,7 +535,7 @@ fn recovery_takes_escape(app: &TextureCraftApp, ctx: &egui::Context) -> bool {
 
 /// Runs the commands bound to the keys pressed this frame, with no widget but the viewport focused, outside key capture
 pub fn shortcuts(app: &mut TextureCraftApp, ctx: &egui::Context) {
-    let modal = ctx.memory(|memory| memory.top_modal_layer());
+    let modal = crate::held_dialogs::HeldDialogs::input_layer(ctx, &app.ui.windows);
     let settings_layer = crate::held_dialogs::HeldDialogs::layer(crate::settings_window::SETTINGS_WINDOW_ID);
     if modal.is_none_or(|layer| layer == settings_layer) && (app.ui.windows.editing_shortcuts() || crate::keymap::capturing(ctx)) {
         return;

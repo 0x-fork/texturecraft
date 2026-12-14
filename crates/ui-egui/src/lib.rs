@@ -1728,7 +1728,7 @@ impl eframe::App for TextureCraftApp {
         let ui_start_ms = now_ms();
 
         // Direct accessibility actions must wait behind a modal too
-        if held_dialogs::HeldDialogs::active(&ctx) {
+        if held_dialogs::HeldDialogs::input_layer(&ctx, &self.ui.windows).is_some() {
             ui.disable();
         }
 

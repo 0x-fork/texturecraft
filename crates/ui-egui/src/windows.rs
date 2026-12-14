@@ -427,7 +427,7 @@ fn about(app: &mut TextureCraftApp, ctx: &egui::Context) {
     let name = crate::os_window::name();
     // A Nightly window names its channel in the title too; the stable title keeps its translations.
     let title = if name == "TextureCraft" { tr("About TextureCraft").to_owned() } else { trf("About {app}", &[("app", &name)]) };
-    dialog(ctx, "about", &title, &mut open).show(ctx, |ui| {
+    dialog(ctx, ABOUT_DIALOG_ID, &title, &mut open).show(ctx, |ui| {
         ui.vertical_centered(|ui| {
             ui.label(RichText::new(name).size(22.0).strong().color(tk.text_strong));
             ui.label(trf("Version {version}", &[("version", &crate::os_window::display_version())]));
@@ -640,6 +640,8 @@ pub fn load_layout(app: &mut TextureCraftApp) {
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const MATERIALX_EXT: &str = "mtlx";
 
+/// About can own input before its window is drawn.
+pub(crate) const ABOUT_DIALOG_ID: &str = "about";
 /// The Reset UI question's dialog id, whose Escape and Enter `menus::shortcuts` handles
 pub(crate) const RESET_UI_DIALOG_ID: &str = "reset_ui";
 /// The Unsaved Changes dialog, including the frame after it accepts Quit.

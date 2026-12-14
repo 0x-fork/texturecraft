@@ -1,6 +1,7 @@
 //! The dialogs that hold the input while they are open, one over another.
 
 use crate::dialog_layer::DialogLayer;
+use crate::state::Windows;
 use crate::theme::Tokens;
 
 /// Each entry pairs the veil and window layers with the window widget that can receive focus.
@@ -26,6 +27,12 @@ impl HeldDialogs {
     /// Include the channel manager and bake set picker, which use foreground egui modals.
     pub(crate) fn active(ctx: &egui::Context) -> bool {
         ctx.memory(|memory| memory.top_modal_layer().is_some())
+    }
+
+    /// The layer to use for input before the windows register their modals in this pass.
+    pub(crate) fn input_layer(ctx: &egui::Context, windows: &Windows) -> Option<egui::LayerId> {
+        // About can be requested before drawing, while egui still reports the previous pass
+        ctx.memory(|memory| memory.top_modal_layer()).or_else(|| windows.about.then(|| Self::layer(crate::windows::ABOUT_DIALOG_ID)))
     }
 
     /// Viewport popups also wait for dialogs registered in this pass.
