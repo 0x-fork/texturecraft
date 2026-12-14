@@ -194,6 +194,8 @@ mod tests {
         let mut harness =
             egui_kittest::Harness::builder().with_context_setup(crate::framework::install_headless).build_eframe(|cc| TextureCraftApp::new(cc, session));
         let app = harness.state_mut();
+        let recent = "recent.tcraft";
+        app.ui.recent.push(recent.into());
         app.ui.keymap.insert("file.open".into(), "Ctrl+Comma".into());
         app.ui.keymap.insert("ui.quit".into(), String::new());
         app.bindings.sync(&app.ui.keymap, Platform::Mac);
@@ -202,6 +204,7 @@ mod tests {
         assert_eq!(application.role, MenuRole::App);
         assert_eq!(file.role, MenuRole::File);
         let file = craft_menu::MenuBar::new(vec![file.clone()]);
+        assert!(file.find(&CommandRef::with_params("ui.openRecent", json!({"path": recent}))).is_some());
         assert_eq!(file.find(&CommandRef::new("file.open")).unwrap().shortcut, crate::keymap::parse("Ctrl+Comma"));
         assert!(bar.find(&CommandRef::new("ui.settings")).unwrap().shortcut.is_none());
         assert!(bar.find(&CommandRef::new("ui.quit")).unwrap().shortcut.is_none());
